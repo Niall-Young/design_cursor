@@ -962,6 +962,9 @@ function targetToContext(target, index) {
     style: {
       color: styles.color,
       backgroundColor: styles.backgroundColor,
+      backgroundImage: styles.backgroundImage && styles.backgroundImage !== "none" ? styles.backgroundImage : "",
+      backgroundSize: styles.backgroundSize || "",
+      backgroundPosition: styles.backgroundPosition || "",
       boxShadow: styles.boxShadow,
       fontSize: styles.fontSize,
       fontWeight: styles.fontWeight,
@@ -1064,7 +1067,9 @@ function openSelectionItemPrompt(index, anchorRect = null) {
 }
 
 function syncHistoryButtons() {
-  const canUndo = state.historyPast.length > 0;
+  const canUndo =
+    state.historyPast.length > 0 ||
+    (typeof hasPendingAdjustChanges === "function" && hasPendingAdjustChanges());
   const canRedo = state.historyFuture.length > 0;
 
   if (state.undoButton) {
@@ -1096,6 +1101,10 @@ function restoreSelectionSnapshot(snapshot) {
 
   if (state.promptTarget && !findSelectedTarget(state.promptTarget)) {
     closePromptPopover();
+  }
+
+  if (state.adjustTarget && !findSelectedTarget(state.adjustTarget)) {
+    closeAdjustPopover({ commit: false });
   }
 
   renderSelection();
@@ -1316,11 +1325,15 @@ function restoreHistoryEntry(entry) {
         applyAdjustableStyleSnapshot(item.element, item.snapshot);
         const restoredTarget = findSelectedTargetForStyleSnapshot(item.element, item.snapshot);
         if (restoredTarget) {
+          if (typeof syncTargetOutlineStateFromElement === "function") {
+            syncTargetOutlineStateFromElement(restoredTarget);
+          }
           refreshAdjustPromptText(restoredTarget);
         }
       });
       if (state.adjustTarget) {
-        syncAdjustPopoverFromTarget(state.adjustTarget);
+        syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+        state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(state.adjustTarget));
       }
       renderSelection();
       refreshHighlights();
@@ -1330,10 +1343,14 @@ function restoreHistoryEntry(entry) {
     applyAdjustableStyleSnapshot(entry.element, entry.snapshot);
     const restoredTarget = findSelectedTargetForStyleSnapshot(entry.element, entry.snapshot);
     if (restoredTarget) {
+      if (typeof syncTargetOutlineStateFromElement === "function") {
+        syncTargetOutlineStateFromElement(restoredTarget);
+      }
       refreshAdjustPromptText(restoredTarget);
     }
     if (state.adjustTarget && isSameTarget(state.adjustTarget, createElementTarget(entry.element))) {
-      syncAdjustPopoverFromTarget(state.adjustTarget);
+      syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+      state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(state.adjustTarget));
     }
     renderSelection();
     refreshHighlights();
@@ -1443,6 +1460,10 @@ function revertSelectedTargetChanges(targets) {
 }
 
 function undoSelectionHistory() {
+  if (typeof commitAdjustChanges === "function") {
+    commitAdjustChanges();
+  }
+
   if (!state.historyPast.length) {
     return;
   }
@@ -1463,6 +1484,10 @@ function undoSelectionHistory() {
 }
 
 function redoSelectionHistory() {
+  if (typeof commitAdjustChanges === "function") {
+    commitAdjustChanges();
+  }
+
   if (!state.historyFuture.length) {
     return;
   }

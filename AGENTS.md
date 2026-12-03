@@ -52,7 +52,7 @@ Windows: Ctrl+Shift+Y
 - 扩展自己创建的 DOM，如果需要被选择逻辑忽略，应加上 `data-chat-context-picker-ui="true"`。
 - 使用现有最高层级覆盖策略让扩展 UI 高于页面内容。不要随意发明新的 z-index 层级。
 - 保留控件上的可访问性信息，例如 `aria-label`、`title`、`role`、`aria-pressed`、`aria-checked`。
-- 工具栏和高密度操作区优先使用图标按钮。当前图标是注册在 `ICONS` 中的 Lucide 风格内联 SVG。
+- 工具栏和高密度操作区优先使用图标按钮。当前图标是注册在 `ICONS` 中的 MingCute 线性风格内联 SVG。
 - 注释保持短而有用，只解释不明显的行为。
 
 ## 设计规范

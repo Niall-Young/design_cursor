@@ -354,19 +354,24 @@ function ensureAdjustPopover() {
     </div>
     <div class="chat-context-picker-adjust-divider" data-adjust-divider="text" hidden></div>
     <div class="chat-context-picker-adjust-section" data-adjust-section="layout">
-      <div class="chat-context-picker-adjust-section-title">布局</div>
-      <div class="chat-context-picker-adjust-segmented" data-control-group="layout-direction" data-adjust-layout-advanced="direction">
-        <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="none" aria-label="关闭自动布局" title="关闭自动布局">
-          <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoNone")}</span>
-        </button>
-        <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="row" aria-label="横向布局" title="横向布局">
-          <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoRow")}</span>
-        </button>
-        <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="column" aria-label="纵向布局" title="纵向布局">
-          <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoColumn")}</span>
+      <div class="chat-context-picker-adjust-section-title" data-adjust-layout-title>布局</div>
+      <div class="chat-context-picker-adjust-direction-row" data-adjust-layout-advanced="direction">
+        <div class="chat-context-picker-adjust-segmented" data-control-group="layout-direction">
+          <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="none" aria-label="关闭自动布局" title="关闭自动布局">
+            <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoNone")}</span>
+          </button>
+          <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="row" aria-label="横向布局" title="横向布局">
+            <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoRow")}</span>
+          </button>
+          <button class="chat-context-picker-adjust-segment chat-context-picker-adjust-segment-icon" type="button" data-adjust-prop="layoutDirection" data-adjust-value="column" aria-label="纵向布局" title="纵向布局">
+            <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoColumn")}</span>
+          </button>
+        </div>
+        <button class="chat-context-picker-adjust-wrap-toggle" type="button" data-action="toggle-layout-wrap" aria-pressed="false" aria-label="自动换行" title="自动换行">
+          <span class="chat-context-picker-adjust-segment-glyph">${icon("layoutAutoWrap")}</span>
         </button>
       </div>
-      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight">
+      <div class="chat-context-picker-adjust-size-row">
         <label class="chat-context-picker-adjust-input-row" data-adjust-size-row="width">
           <span class="chat-context-picker-adjust-input-prefix">W</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
@@ -383,6 +388,9 @@ function ensureAdjustPopover() {
             <span class="chat-context-picker-adjust-input-suffix" aria-hidden="true">${icon("chevronDown")}</span>
           </button>
         </label>
+        <button class="chat-context-picker-adjust-icon-toggle" type="button" data-action="toggle-aspect-lock" data-state="inactive" aria-pressed="false" aria-label="锁定宽高比" title="锁定宽高比">
+          <span class="chat-context-picker-adjust-icon-toggle-glyph">${icon("aspectRatioLock")}</span>
+        </button>
       </div>
       <div class="chat-context-picker-adjust-size-limit-stack" data-adjust-size-limit-stack hidden>
         <div class="chat-context-picker-adjust-size-limit-row" data-adjust-size-limit-row="max" hidden>
@@ -422,55 +430,143 @@ function ensureAdjustPopover() {
           <button class="chat-context-picker-adjust-align-cell" type="button" data-adjust-horizontal="center" data-adjust-vertical="bottom" aria-label="下方居中" title="下方居中"><span class="chat-context-picker-adjust-align-dot"></span></button>
           <button class="chat-context-picker-adjust-align-cell" type="button" data-adjust-horizontal="right" data-adjust-vertical="bottom" aria-label="右下对齐" title="右下对齐"><span class="chat-context-picker-adjust-align-dot"></span></button>
         </div>
-        <label class="chat-context-picker-adjust-input-row chat-context-picker-adjust-input-row-tall" data-adjust-gap-row="true">
-          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("gap")}</span>
-          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="gap" />
-          <button class="chat-context-picker-adjust-input-suffix-button" type="button" data-action="open-gap-menu" aria-label="选择间距模式" title="选择间距模式" aria-haspopup="menu" aria-expanded="false">
-            <span class="chat-context-picker-adjust-input-suffix" aria-hidden="true">${icon("chevronDown")}</span>
-          </button>
-        </label>
+        <div class="chat-context-picker-adjust-gap-stack">
+          <label class="chat-context-picker-adjust-input-row chat-context-picker-adjust-input-row-tall" data-adjust-gap-row="true">
+            <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("gap")}</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="gap" />
+            <button class="chat-context-picker-adjust-input-suffix-button" type="button" data-action="open-gap-menu" aria-label="选择间距模式" title="选择间距模式" aria-haspopup="menu" aria-expanded="false">
+              <span class="chat-context-picker-adjust-input-suffix" aria-hidden="true">${icon("chevronDown")}</span>
+            </button>
+          </label>
+          <label class="chat-context-picker-adjust-input-row chat-context-picker-adjust-input-row-tall" data-adjust-cross-gap-row="true" hidden>
+            <span class="chat-context-picker-adjust-input-icon" data-adjust-cross-gap-icon aria-hidden="true">${icon("gapVertical")}</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="crossGap" aria-label="换行间距" title="换行间距" />
+          </label>
+        </div>
       </div>
     </div>
     <div class="chat-context-picker-adjust-divider" data-adjust-divider="layout"></div>
     <div class="chat-context-picker-adjust-section" data-adjust-section="padding">
       <div class="chat-context-picker-adjust-section-title" data-adjust-padding-title>内边距</div>
-      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight">
+      <div class="chat-context-picker-adjust-spacing-row">
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padHorizontal")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingHorizontal" aria-label="左右内边距" title="左右内边距" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padVertical")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingVertical" aria-label="上下内边距" title="上下内边距" />
+        </label>
+        <button class="chat-context-picker-adjust-icon-toggle" type="button" data-action="toggle-padding-sides" aria-label="独立内边距" title="独立内边距" aria-pressed="false" aria-expanded="false">
+          <span class="chat-context-picker-adjust-icon-toggle-glyph" aria-hidden="true">${icon("spacingSides")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight chat-context-picker-adjust-sides-grid" data-adjust-padding-sides hidden>
         <label class="chat-context-picker-adjust-input-row">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padLeft")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingLeft" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingLeft" aria-label="左内边距" title="左内边距" />
         </label>
         <label class="chat-context-picker-adjust-input-row">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padTop")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingTop" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingTop" aria-label="上内边距" title="上内边距" />
         </label>
         <label class="chat-context-picker-adjust-input-row">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padRight")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingRight" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingRight" aria-label="右内边距" title="右内边距" />
         </label>
         <label class="chat-context-picker-adjust-input-row">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("padBottom")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingBottom" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="paddingBottom" aria-label="下内边距" title="下内边距" />
         </label>
       </div>
     </div>
     <div class="chat-context-picker-adjust-divider" data-adjust-divider="padding"></div>
+    <div class="chat-context-picker-adjust-section" data-adjust-section="margin">
+      <div class="chat-context-picker-adjust-section-title" data-adjust-margin-title>外边距</div>
+      <div class="chat-context-picker-adjust-spacing-row">
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginHorizontal")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginHorizontal" aria-label="左右外边距" title="左右外边距" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginVertical")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginVertical" aria-label="上下外边距" title="上下外边距" />
+        </label>
+        <button class="chat-context-picker-adjust-icon-toggle" type="button" data-action="toggle-margin-sides" aria-label="独立外边距" title="独立外边距" aria-pressed="false" aria-expanded="false">
+          <span class="chat-context-picker-adjust-icon-toggle-glyph" aria-hidden="true">${icon("spacingSides")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight chat-context-picker-adjust-sides-grid" data-adjust-margin-sides hidden>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginLeft")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginLeft" aria-label="左外边距" title="左外边距" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginTop")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginTop" aria-label="上外边距" title="上外边距" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginRight")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginRight" aria-label="右外边距" title="右外边距" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("marginBottom")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="marginBottom" aria-label="下外边距" title="下外边距" />
+        </label>
+      </div>
+    </div>
+    <div class="chat-context-picker-adjust-divider" data-adjust-divider="margin"></div>
     <div class="chat-context-picker-adjust-section">
       <div class="chat-context-picker-adjust-section-title">外观</div>
-      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight">
+      <div class="chat-context-picker-adjust-appearance-row">
         <label class="chat-context-picker-adjust-input-row" data-adjust-appearance-row="opacity">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("opacity")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="100" step="1" data-chat-context-picker-numeric="true" data-adjust-input="opacity" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="100" step="1" data-chat-context-picker-numeric="true" data-adjust-input="opacity" aria-label="不透明度" title="不透明度" />
         </label>
         <label class="chat-context-picker-adjust-input-row" data-adjust-appearance-row="border-radius">
           <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("borderRadius")}</span>
           <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
-          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderRadius" />
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderRadius" aria-label="圆角" title="圆角" />
+        </label>
+        <button class="chat-context-picker-adjust-icon-toggle" type="button" data-action="toggle-border-radius-corners" data-adjust-appearance-row="border-radius-toggle" aria-label="独立圆角" title="独立圆角" aria-pressed="false" aria-expanded="false">
+          <span class="chat-context-picker-adjust-icon-toggle-glyph" aria-hidden="true">${icon("borderRadiusCorners")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight chat-context-picker-adjust-corners-grid" data-adjust-border-radius-corners hidden>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("cornerTopLeft")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderTopLeftRadius" aria-label="左上圆角" title="左上圆角" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("cornerTopRight")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderTopRightRadius" aria-label="右上圆角" title="右上圆角" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("cornerBottomLeft")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderBottomLeftRadius" aria-label="左下圆角" title="左下圆角" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("cornerBottomRight")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-input="borderBottomRightRadius" aria-label="右下圆角" title="右下圆角" />
         </label>
       </div>
     </div>
@@ -506,6 +602,72 @@ function ensureAdjustPopover() {
           </button>
         </div>
       </div>
+    </div>
+    <div class="chat-context-picker-adjust-divider" data-adjust-divider="border"></div>
+    <div class="chat-context-picker-adjust-section" data-adjust-section="border">
+      <div class="chat-context-picker-adjust-section-header">
+        <div class="chat-context-picker-adjust-section-title" title="盒模型 border，会占用布局空间">边框</div>
+        <button class="chat-context-picker-adjust-section-action" type="button" data-action="add-outline" data-outline-kind="border" aria-label="添加边框" title="添加边框（盒模型）">
+          <span class="chat-context-picker-adjust-section-action-icon">${icon("plus")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-outline-panel" data-adjust-outline-panel="border" hidden>
+        <div class="chat-context-picker-adjust-style-row chat-context-picker-adjust-fill-row" data-adjust-row="border">
+          <span class="chat-context-picker-adjust-fill-prefix">
+            <button class="chat-context-picker-adjust-swatch-button" type="button" data-action="open-outline-color-picker" data-outline-kind="border" aria-label="选择边框颜色" title="选择边框颜色">
+              <span class="chat-context-picker-adjust-swatch" data-adjust-outline-swatch="border"></span>
+              <input class="chat-context-picker-adjust-native-color" type="color" data-adjust-outline-color="border" />
+            </button>
+          </span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-style-input" type="text" data-adjust-outline-text="border" spellcheck="false" aria-label="边框颜色" />
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <label class="chat-context-picker-adjust-style-alpha-field">
+            <input class="chat-context-picker-adjust-style-alpha-input" type="text" inputmode="decimal" min="0" max="100" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-alpha="border" aria-label="边框不透明度" />
+            <span class="chat-context-picker-adjust-style-alpha-label">%</span>
+          </label>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <button class="chat-context-picker-adjust-row-action" type="button" data-action="toggle-outline-visibility" data-outline-kind="border" aria-label="显示或隐藏边框" title="显示或隐藏边框">
+            <span class="chat-context-picker-adjust-row-action-icon">${icon("eye")}</span>
+          </button>
+          <button class="chat-context-picker-adjust-row-action" type="button" data-action="clear-outline" data-outline-kind="border" aria-label="移除边框" title="移除边框">
+            <span class="chat-context-picker-adjust-row-action-icon">${icon("minus")}</span>
+          </button>
+        </div>
+        <div class="chat-context-picker-adjust-outline-controls">
+          <label class="chat-context-picker-adjust-input-row">
+            <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("strokeWidth")}</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-width="border" aria-label="边框粗细" title="边框粗细 (px)" />
+          </label>
+          <div class="chat-context-picker-adjust-segmented chat-context-picker-adjust-segmented-two" data-outline-style-group="border">
+            <button class="chat-context-picker-adjust-segment" type="button" data-action="set-outline-style" data-outline-kind="border" data-outline-style="solid" aria-label="边框实线" title="实线">实线</button>
+            <button class="chat-context-picker-adjust-segment" type="button" data-action="set-outline-style" data-outline-kind="border" data-outline-style="dashed" aria-label="边框虚线" title="虚线">虚线</button>
+          </div>
+        </div>
+        <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight chat-context-picker-adjust-dash-grid" data-adjust-outline-dash-grid="border" hidden>
+          <label class="chat-context-picker-adjust-input-row">
+            <span class="chat-context-picker-adjust-input-prefix" aria-hidden="true">长</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="1" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-dash="border" aria-label="边框虚线长度" title="虚线长度 (px)" />
+          </label>
+          <label class="chat-context-picker-adjust-input-row">
+            <span class="chat-context-picker-adjust-input-prefix" aria-hidden="true">距</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="1" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-gap="border" aria-label="边框虚线间隔" title="虚线间隔 (px)" />
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="chat-context-picker-adjust-divider" data-adjust-divider="stroke"></div>
+    <div class="chat-context-picker-adjust-section" data-adjust-section="stroke">
+      <div class="chat-context-picker-adjust-section-header">
+        <div class="chat-context-picker-adjust-section-title" title="类似 Figma 描边，不占用盒模型空间，支持多层叠加">描边</div>
+        <button class="chat-context-picker-adjust-section-action" type="button" data-action="add-outline" data-outline-kind="stroke" aria-label="添加描边" title="添加描边层（不占位）">
+          <span class="chat-context-picker-adjust-section-action-icon">${icon("plus")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-stack" data-adjust-stack="stroke" hidden></div>
     </div>
     <div class="chat-context-picker-adjust-divider"></div>
     <div class="chat-context-picker-adjust-section">
@@ -600,6 +762,35 @@ function ensureAdjustPopover() {
 
     if (action === "toggle-association-mode") {
       toggleAssociationMode();
+      return;
+    }
+
+    if (action === "toggle-layout-wrap") {
+      const currentValues = state.adjustTarget ? getAdjustValues(state.adjustTarget) : null;
+      if (!currentValues || currentValues.layoutDirection === "none") {
+        return;
+      }
+      applyAdjustControl("layoutWrap", !currentValues.layoutWrap, { commit: true });
+      return;
+    }
+
+    if (action === "toggle-padding-sides") {
+      toggleAdjustPaddingSides();
+      return;
+    }
+
+    if (action === "toggle-margin-sides") {
+      toggleAdjustMarginSides();
+      return;
+    }
+
+    if (action === "toggle-border-radius-corners") {
+      toggleAdjustBorderRadiusCorners();
+      return;
+    }
+
+    if (action === "toggle-aspect-lock") {
+      toggleAdjustAspectRatioLock();
       return;
     }
 
@@ -755,6 +946,41 @@ function ensureAdjustPopover() {
       return;
     }
 
+    if (action === "add-outline") {
+      const kind = actionTarget.dataset.outlineKind === "stroke" ? "stroke" : "border";
+      addAdjustOutlineLayer(kind);
+      return;
+    }
+
+    if (action === "open-outline-color-picker") {
+      const kind = actionTarget.dataset.outlineKind === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(actionTarget.dataset.strokeIndex || "0", 10) : null;
+      openAdjustOutlineColorPicker(kind, actionTarget.getBoundingClientRect(), layerIndex);
+      return;
+    }
+
+    if (action === "toggle-outline-visibility") {
+      const kind = actionTarget.dataset.outlineKind === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(actionTarget.dataset.strokeIndex || "0", 10) : null;
+      toggleAdjustOutlineVisibility(kind, layerIndex);
+      return;
+    }
+
+    if (action === "clear-outline") {
+      const kind = actionTarget.dataset.outlineKind === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(actionTarget.dataset.strokeIndex || "0", 10) : null;
+      clearAdjustOutlineLayer(kind, layerIndex);
+      return;
+    }
+
+    if (action === "set-outline-style") {
+      const kind = actionTarget.dataset.outlineKind === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(actionTarget.dataset.strokeIndex || "0", 10) : null;
+      const nextStyle = actionTarget.dataset.outlineStyle === "dashed" ? "dashed" : "solid";
+      updateAdjustOutlineConfig(kind, { style: nextStyle }, { commit: true, sync: true, layerIndex });
+      return;
+    }
+
     if (action === "add-shadow") {
       const anchorRect = actionTarget.getBoundingClientRect();
       const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
@@ -855,6 +1081,16 @@ function ensureAdjustPopover() {
   });
 
   popover.addEventListener("keydown", (event) => {
+    if (
+      event.key === "Enter" &&
+      event.target instanceof HTMLInputElement &&
+      (event.target.dataset.adjustInput || event.target.dataset.adjustSizeLimitInput)
+    ) {
+      event.preventDefault();
+      event.target.blur();
+      return;
+    }
+
     const actionTarget = event.target?.closest?.('[data-action="set-shadow-type"], [data-action="open-shadow-overlay"]');
     if (!actionTarget) {
       return;
@@ -880,6 +1116,9 @@ function ensureAdjustPopover() {
 
   popover.addEventListener("input", (event) => {
     const input = event.target;
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+      delete input.dataset.adjustSyncedValue;
+    }
     if (input instanceof HTMLTextAreaElement) {
       if (input.dataset.adjustTextarea === "textContent") {
         applyAdjustControl("textContent", input.value, { commit: false, sync: false });
@@ -972,21 +1211,114 @@ function ensureAdjustPopover() {
       return;
     }
 
+    if (input.dataset.adjustOutlineColor) {
+      const kind = input.dataset.adjustOutlineColor === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineColorValue(kind, { hex: input.value, commit: false, sync: false, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineText) {
+      if (!input.value.trim()) {
+        return;
+      }
+      const parsed = parseAdjustColorInputValue(input.value);
+      if (!parsed) {
+        return;
+      }
+      const kind = input.dataset.adjustOutlineText === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      const colorControl =
+        kind === "stroke"
+          ? state.adjustPopover?.querySelector?.(`[data-adjust-outline-color="stroke"][data-stroke-index="${layerIndex}"]`)
+          : state.adjustControls.borderColorInput;
+      if (colorControl) {
+        colorControl.value = parsed.hex;
+      }
+      updateAdjustOutlineColorValue(kind, { hex: parsed.hex, alpha: parsed.alpha * 100, commit: false, sync: false, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineAlpha) {
+      const kind = input.dataset.adjustOutlineAlpha === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineColorValue(kind, { alpha: input.value, commit: false, sync: false, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineWidth) {
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        return;
+      }
+      const kind = input.dataset.adjustOutlineWidth === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineConfig(kind, { width: parsed }, { commit: false, sync: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineDash) {
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        return;
+      }
+      const kind = input.dataset.adjustOutlineDash === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineConfig(kind, { dashLength: parsed }, { commit: false, sync: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineGap) {
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        return;
+      }
+      const kind = input.dataset.adjustOutlineGap === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineConfig(kind, { gapLength: parsed }, { commit: false, sync: true, layerIndex });
+      return;
+    }
+
     if (input.dataset.adjustSizeLimitInput) {
       applyAdjustSizeLimit(input.dataset.adjustSizeLimitInput, input.value, { commit: false, sync: true });
       return;
     }
 
     if (input.dataset.adjustInput) {
-      if (input.dataset.adjustInput === "width" || input.dataset.adjustInput === "height") {
-        applyAdjustSizeMode(input.dataset.adjustInput, "fixed", { commit: false, sync: false });
+      const prop = input.dataset.adjustInput;
+      if (input.dataset.chatContextPickerNumeric === "true") {
+        const trimmed = input.value.trim();
+        const parsed = Number.parseFloat(trimmed);
+        if (!trimmed || !Number.isFinite(parsed)) {
+          return;
+        }
       }
-      applyAdjustControl(input.dataset.adjustInput, input.value, { commit: false, sync: true });
+      if (prop === "width" || prop === "height") {
+        const currentMode = getStoredAdjustSizeInputMode(
+          state.adjustTarget,
+          prop,
+          getAdjustSizeMode(state.adjustTarget, prop)
+        );
+        if (currentMode !== "fixed") {
+          applyAdjustSizeMode(prop, "fixed", { commit: false, sync: false });
+        }
+      }
+      applyAdjustControl(prop, input.value, { commit: false, sync: true });
     }
   });
 
   popover.addEventListener("change", (event) => {
     const input = event.target;
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+      if (input.dataset.adjustSyncedValue === input.value) {
+        delete input.dataset.adjustSyncedValue;
+        return;
+      }
+      delete input.dataset.adjustSyncedValue;
+    }
     if (input instanceof HTMLTextAreaElement) {
       if (input.dataset.adjustTextarea === "textContent") {
         applyAdjustControl("textContent", input.value, { commit: true, sync: true });
@@ -1078,16 +1410,115 @@ function ensureAdjustPopover() {
       return;
     }
 
+    if (input.dataset.adjustOutlineColor) {
+      const kind = input.dataset.adjustOutlineColor === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      updateAdjustOutlineColorValue(kind, { hex: input.value, commit: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineText) {
+      const kind = input.dataset.adjustOutlineText === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      if (!input.value.trim()) {
+        clearAdjustOutlineLayer(kind, layerIndex);
+        return;
+      }
+      const parsed = parseAdjustColorInputValue(input.value);
+      if (parsed) {
+        input.value = formatAdjustColorHexValue(parsed.css);
+        updateAdjustOutlineColorValue(kind, { hex: parsed.hex, alpha: parsed.alpha * 100, commit: true, layerIndex });
+      } else if (state.adjustTarget) {
+        syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+      }
+      return;
+    }
+
+    if (input.dataset.adjustOutlineAlpha) {
+      const kind = input.dataset.adjustOutlineAlpha === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      input.value = String(clampNumber(input.value, 0, 100, 100));
+      updateAdjustOutlineColorValue(kind, { alpha: input.value, commit: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineWidth) {
+      const kind = input.dataset.adjustOutlineWidth === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        if (state.adjustTarget) {
+          syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+        }
+        return;
+      }
+      updateAdjustOutlineConfig(kind, { width: parsed }, { commit: true, sync: true, forceSyncFocused: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineDash) {
+      const kind = input.dataset.adjustOutlineDash === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        if (state.adjustTarget) {
+          syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+        }
+        return;
+      }
+      updateAdjustOutlineConfig(kind, { dashLength: parsed }, { commit: true, sync: true, forceSyncFocused: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustOutlineGap) {
+      const kind = input.dataset.adjustOutlineGap === "stroke" ? "stroke" : "border";
+      const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        if (state.adjustTarget) {
+          syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+        }
+        return;
+      }
+      updateAdjustOutlineConfig(kind, { gapLength: parsed }, { commit: true, sync: true, forceSyncFocused: true, layerIndex });
+      return;
+    }
+
     if (input.dataset.adjustSizeLimitInput) {
-      applyAdjustSizeLimit(input.dataset.adjustSizeLimitInput, input.value, { commit: true, sync: true });
+      applyAdjustSizeLimit(input.dataset.adjustSizeLimitInput, input.value, {
+        commit: true,
+        sync: true,
+        forceSyncFocused: true
+      });
       return;
     }
 
     if (input.dataset.adjustInput) {
-      if (input.dataset.adjustInput === "width" || input.dataset.adjustInput === "height") {
-        applyAdjustSizeMode(input.dataset.adjustInput, "fixed", { commit: false, sync: false });
+      const prop = input.dataset.adjustInput;
+      if (input.dataset.chatContextPickerNumeric === "true") {
+        const trimmed = input.value.trim();
+        const parsed = Number.parseFloat(trimmed);
+        if (!trimmed || !Number.isFinite(parsed)) {
+          if (state.adjustTarget) {
+            syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+          }
+          return;
+        }
       }
-      applyAdjustControl(input.dataset.adjustInput, input.value, { commit: true, sync: true });
+      if (prop === "width" || prop === "height") {
+        const currentMode = getStoredAdjustSizeInputMode(
+          state.adjustTarget,
+          prop,
+          getAdjustSizeMode(state.adjustTarget, prop)
+        );
+        if (currentMode !== "fixed") {
+          applyAdjustSizeMode(prop, "fixed", { commit: false, sync: false });
+        }
+      }
+      applyAdjustControl(prop, input.value, { commit: true, sync: true, forceSyncFocused: true });
     }
   });
 
@@ -1103,14 +1534,26 @@ function ensureAdjustPopover() {
     textSection: popover.querySelector('[data-adjust-section="text"]'),
     textDivider: popover.querySelector('[data-adjust-divider="text"]'),
     layoutSection: popover.querySelector('[data-adjust-section="layout"]'),
+    layoutTitle: popover.querySelector('[data-adjust-layout-title]'),
     layoutDivider: popover.querySelector('[data-adjust-divider="layout"]'),
     layoutDirectionGroup: popover.querySelector('[data-adjust-layout-advanced="direction"]'),
+    layoutWrapToggle: popover.querySelector('[data-action="toggle-layout-wrap"]'),
     layoutAdvancedRow: popover.querySelector('[data-adjust-layout-advanced="alignment"]'),
+    aspectLockButton: popover.querySelector('[data-action="toggle-aspect-lock"]'),
     paddingSection: popover.querySelector('[data-adjust-section="padding"]'),
     paddingDivider: popover.querySelector('[data-adjust-divider="padding"]'),
     paddingTitle: popover.querySelector('[data-adjust-padding-title]'),
+    paddingSidesToggle: popover.querySelector('[data-action="toggle-padding-sides"]'),
+    paddingSidesGrid: popover.querySelector('[data-adjust-padding-sides]'),
+    marginSection: popover.querySelector('[data-adjust-section="margin"]'),
+    marginDivider: popover.querySelector('[data-adjust-divider="margin"]'),
+    marginTitle: popover.querySelector('[data-adjust-margin-title]'),
+    marginSidesToggle: popover.querySelector('[data-action="toggle-margin-sides"]'),
+    marginSidesGrid: popover.querySelector('[data-adjust-margin-sides]'),
     opacityRow: popover.querySelector('[data-adjust-appearance-row="opacity"]'),
     borderRadiusRow: popover.querySelector('[data-adjust-appearance-row="border-radius"]'),
+    borderRadiusToggle: popover.querySelector('[data-action="toggle-border-radius-corners"]'),
+    borderRadiusCornersGrid: popover.querySelector('[data-adjust-border-radius-corners]'),
     resourceActions: popover.querySelector('[data-adjust-resource-actions]'),
     resourceDownloadButton: popover.querySelector('[data-action="download-resource"]'),
     fillStack: popover.querySelector('[data-adjust-stack="fill"]'),
@@ -1138,16 +1581,50 @@ function ensureAdjustPopover() {
     minWidth: popover.querySelector('[data-adjust-size-limit-input="minWidth"]'),
     minHeight: popover.querySelector('[data-adjust-size-limit-input="minHeight"]'),
     gapRow: popover.querySelector('[data-adjust-gap-row="true"]'),
+    crossGapRow: popover.querySelector('[data-adjust-cross-gap-row="true"]'),
+    crossGapIcon: popover.querySelector('[data-adjust-cross-gap-icon]'),
     borderRadius: popover.querySelector('[data-adjust-input="borderRadius"]'),
+    borderTopLeftRadius: popover.querySelector('[data-adjust-input="borderTopLeftRadius"]'),
+    borderTopRightRadius: popover.querySelector('[data-adjust-input="borderTopRightRadius"]'),
+    borderBottomRightRadius: popover.querySelector('[data-adjust-input="borderBottomRightRadius"]'),
+    borderBottomLeftRadius: popover.querySelector('[data-adjust-input="borderBottomLeftRadius"]'),
     opacity: popover.querySelector('[data-adjust-input="opacity"]'),
     gap: popover.querySelector('[data-adjust-input="gap"]'),
+    crossGap: popover.querySelector('[data-adjust-input="crossGap"]'),
+    paddingHorizontal: popover.querySelector('[data-adjust-input="paddingHorizontal"]'),
+    paddingVertical: popover.querySelector('[data-adjust-input="paddingVertical"]'),
     paddingTop: popover.querySelector('[data-adjust-input="paddingTop"]'),
     paddingRight: popover.querySelector('[data-adjust-input="paddingRight"]'),
     paddingBottom: popover.querySelector('[data-adjust-input="paddingBottom"]'),
     paddingLeft: popover.querySelector('[data-adjust-input="paddingLeft"]'),
+    marginHorizontal: popover.querySelector('[data-adjust-input="marginHorizontal"]'),
+    marginVertical: popover.querySelector('[data-adjust-input="marginVertical"]'),
+    marginTop: popover.querySelector('[data-adjust-input="marginTop"]'),
+    marginRight: popover.querySelector('[data-adjust-input="marginRight"]'),
+    marginBottom: popover.querySelector('[data-adjust-input="marginBottom"]'),
+    marginLeft: popover.querySelector('[data-adjust-input="marginLeft"]'),
     shadowStack: popover.querySelector('[data-adjust-stack="shadow"]'),
     outerShadowRow: popover.querySelector('[data-adjust-row="shadow-outer"]'),
-    innerShadowRow: popover.querySelector('[data-adjust-row="shadow-inner"]')
+    innerShadowRow: popover.querySelector('[data-adjust-row="shadow-inner"]'),
+    borderSection: popover.querySelector('[data-adjust-section="border"]'),
+    borderDivider: popover.querySelector('[data-adjust-divider="border"]'),
+    borderAddButton: popover.querySelector('[data-action="add-outline"][data-outline-kind="border"]'),
+    borderPanel: popover.querySelector('[data-adjust-outline-panel="border"]'),
+    borderRow: popover.querySelector('[data-adjust-row="border"]'),
+    borderSwatch: popover.querySelector('[data-adjust-outline-swatch="border"]'),
+    borderColorInput: popover.querySelector('[data-adjust-outline-color="border"]'),
+    borderColorText: popover.querySelector('[data-adjust-outline-text="border"]'),
+    borderColorAlpha: popover.querySelector('[data-adjust-outline-alpha="border"]'),
+    borderVisibilityButton: popover.querySelector('[data-action="toggle-outline-visibility"][data-outline-kind="border"]'),
+    borderWidthInput: popover.querySelector('[data-adjust-outline-width="border"]'),
+    borderStyleSegments: [...popover.querySelectorAll('[data-action="set-outline-style"][data-outline-kind="border"]')],
+    borderDashGrid: popover.querySelector('[data-adjust-outline-dash-grid="border"]'),
+    borderDashInput: popover.querySelector('[data-adjust-outline-dash="border"]'),
+    borderGapInput: popover.querySelector('[data-adjust-outline-gap="border"]'),
+    strokeSection: popover.querySelector('[data-adjust-section="stroke"]'),
+    strokeDivider: popover.querySelector('[data-adjust-divider="stroke"]'),
+    strokeAddButton: popover.querySelector('[data-action="add-outline"][data-outline-kind="stroke"]'),
+    strokeStack: popover.querySelector('[data-adjust-stack="stroke"]')
   };
   state.associationModeToggle = state.adjustControls.associationModeToggle;
   syncAssociationModeControl();
@@ -1292,9 +1769,24 @@ function ensureFillPopover() {
       </button>
     </div>
     <div class="chat-context-picker-fill-body">
-      <div class="chat-context-picker-fill-segmented">
+      <div class="chat-context-picker-fill-segmented" data-fill-segmented>
         <button class="chat-context-picker-fill-segment" type="button" data-fill-mode="solid">实色</button>
         <button class="chat-context-picker-fill-segment" type="button" data-fill-mode="gradient">渐变</button>
+        <button class="chat-context-picker-fill-segment" type="button" data-fill-mode="image" hidden>图片</button>
+      </div>
+      <div class="chat-context-picker-fill-image-panel" data-fill-image-panel hidden>
+        <div class="chat-context-picker-fill-image-preview">
+          <img class="chat-context-picker-fill-image-preview-img" data-fill-image-preview alt="背景图片预览" />
+        </div>
+        <div class="chat-context-picker-fill-image-meta">
+          <span class="chat-context-picker-fill-image-name" data-fill-image-name></span>
+          <span class="chat-context-picker-fill-image-dimensions" data-fill-image-dimensions></span>
+        </div>
+        <div class="chat-context-picker-fill-image-actions">
+          <button class="chat-context-picker-action-button chat-context-picker-action-button-secondary chat-context-picker-adjust-resource-button" type="button" data-action="export-fill-image" aria-label="导出图片" title="导出图片">
+            <span>导出图片</span>
+          </button>
+        </div>
       </div>
       <div class="chat-context-picker-fill-gradient-controls" data-fill-gradient-controls hidden>
         <label class="chat-context-picker-fill-angle-field">
@@ -1401,6 +1893,11 @@ function ensureFillPopover() {
 
     if (actionTarget.dataset.action === "pick-fill-screen-color") {
       pickFillPopoverScreenColor();
+      return;
+    }
+
+    if (actionTarget.dataset.action === "export-fill-image") {
+      exportFillPopoverImage();
       return;
     }
 
@@ -1571,14 +2068,23 @@ function ensureFillPopover() {
   bindAdjustHighlightSuppression(popover);
   state.fillPopover = popover;
   state.fillControls = {
+    segmented: popover.querySelector('[data-fill-segmented]'),
     modeSolid: popover.querySelector('[data-fill-mode="solid"]'),
     modeGradient: popover.querySelector('[data-fill-mode="gradient"]'),
+    modeImage: popover.querySelector('[data-fill-mode="image"]'),
+    imagePanel: popover.querySelector('[data-fill-image-panel]'),
+    imagePreview: popover.querySelector('[data-fill-image-preview]'),
+    imageName: popover.querySelector('[data-fill-image-name]'),
+    imageDimensions: popover.querySelector('[data-fill-image-dimensions]'),
+    imageExportButton: popover.querySelector('[data-action="export-fill-image"]'),
     gradientControls: popover.querySelector('[data-fill-gradient-controls]'),
     gradientStrip: popover.querySelector('[data-fill-gradient-strip]'),
     gradientTrack: popover.querySelector('[data-fill-gradient-track]'),
     gradientStopsLayer: popover.querySelector('[data-fill-gradient-stops]'),
     svPanel: popover.querySelector('[data-fill-drag="sv"]'),
     svThumb: popover.querySelector('[data-fill-marker="sv"]'),
+    sliderGroup: popover.querySelector('.chat-context-picker-fill-slider-group'),
+    formatRow: popover.querySelector('.chat-context-picker-fill-format-row'),
     hueTrack: popover.querySelector('.chat-context-picker-fill-slider-track-hue'),
     hueInput: popover.querySelector('[data-fill-slider-input="hue"]'),
     alphaTrack: popover.querySelector('.chat-context-picker-fill-slider-track-alpha'),
@@ -1594,6 +2100,23 @@ function ensureFillPopover() {
     formatMenu: popover.querySelector('[data-fill-format-menu]'),
     formatOptions: [...popover.querySelectorAll('[data-fill-format-option]')]
   };
+
+  state.fillControls.imagePreview?.addEventListener("load", () => {
+    const img = state.fillControls?.imagePreview;
+    if (!img || !state.fillControls?.imageDimensions) {
+      return;
+    }
+    state.fillControls.imageDimensions.textContent =
+      img.naturalWidth > 0 && img.naturalHeight > 0
+        ? `${img.naturalWidth} × ${img.naturalHeight}`
+        : "";
+  });
+
+  state.fillControls.imagePreview?.addEventListener("error", () => {
+    if (state.fillControls?.imageDimensions) {
+      state.fillControls.imageDimensions.textContent = "";
+    }
+  });
 }
 
 function ensureShadowPopover() {

@@ -414,6 +414,13 @@ function buildClipboardPayloadForTargets(targets) {
       `- 文本内容：${item.text || "空"}`,
       `- 位置尺寸：x=${item.rect.x}, y=${item.rect.y}, w=${item.rect.width}, h=${item.rect.height}`,
       `- 关键样式：color=${item.style.color}; background=${item.style.backgroundColor}; font-size=${item.style.fontSize}; font-weight=${item.style.fontWeight}; border-radius=${item.style.borderRadius}; display=${item.style.display}; position=${item.style.position}`,
+      ...(item.style.backgroundImage
+        ? [
+            /url\s*\(/i.test(item.style.backgroundImage)
+              ? `- 背景图片：${item.style.backgroundImage}${item.style.backgroundSize ? `; background-size=${item.style.backgroundSize}` : ""}${item.style.backgroundPosition ? `; background-position=${item.style.backgroundPosition}` : ""}`
+              : `- 背景图像：${item.style.backgroundImage}`
+          ]
+        : []),
       `- 当前阴影：${item.style.boxShadow && item.style.boxShadow !== "none" ? item.style.boxShadow : "无"}`,
       "- HTML 片段：",
       "```html",
@@ -787,13 +794,7 @@ function handleViewportChange() {
     positionAdjustPopover(state.adjustTarget);
   }
   if (!fillPopoverHasFocus && state.fillPopover?.dataset.open === "true" && state.adjustTarget) {
-    const row =
-      state.fillPopoverOverlayIndex !== null
-        ? state.adjustPopover?.querySelector?.(`[data-adjust-row="fill-overlay"][data-overlay-index="${state.fillPopoverOverlayIndex}"]`)
-        : state.adjustPopover?.querySelector?.('[data-adjust-row="fill"]');
-    if (row && !row.hidden) {
-      state.fillPopoverAnchorRect = row.getBoundingClientRect();
-    }
+    state.fillPopoverAnchorRect = getFillPopoverAnchorRect();
     positionFillPopover(state.fillPopoverAnchorRect);
   }
   if (state.sizeMenu?.dataset.open === "true" && state.adjustTarget) {

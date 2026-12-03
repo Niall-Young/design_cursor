@@ -7,8 +7,10 @@ const ADJUSTABLE_STYLE_PROPS = [
   "textAlign",
   "display",
   "flexDirection",
+  "flexWrap",
   "justifyContent",
   "alignItems",
+  "alignContent",
   "alignSelf",
   "flexGrow",
   "flexBasis",
@@ -19,13 +21,38 @@ const ADJUSTABLE_STYLE_PROPS = [
   "width",
   "height",
   "gap",
+  "rowGap",
+  "columnGap",
   "paddingTop",
   "paddingRight",
   "paddingBottom",
   "paddingLeft",
+  "marginTop",
+  "marginRight",
+  "marginBottom",
+  "marginLeft",
   "backgroundColor",
   "backgroundImage",
+  "position",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "borderTopStyle",
+  "borderRightStyle",
+  "borderBottomStyle",
+  "borderLeftStyle",
+  "borderTopColor",
+  "borderRightColor",
+  "borderBottomColor",
+  "borderLeftColor",
+  "outline",
+  "outlineOffset",
   "borderRadius",
+  "borderTopLeftRadius",
+  "borderTopRightRadius",
+  "borderBottomRightRadius",
+  "borderBottomLeftRadius",
   "opacity",
   "boxShadow",
   "filter",
@@ -41,6 +68,12 @@ const ADJUSTABLE_CHILD_MARGIN_PROPS = [
 ];
 
 const ADJUSTABLE_SVG_STYLE_PROPS = [
+  "width",
+  "height",
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
   "color",
   "fill",
   "fillOpacity",
@@ -56,13 +89,21 @@ const ADJUSTABLE_SVG_STYLE_PROPS = [
 const SVG_PAINT_SELECTOR = "path, circle, ellipse, rect, line, polyline, polygon, text, use";
 const ADJUST_LAYOUT_PROPS = new Set([
   "layoutDirection",
-  "width",
-  "height",
+  "layoutWrap",
   "gap",
+  "crossGap",
+  "paddingHorizontal",
+  "paddingVertical",
   "paddingTop",
   "paddingRight",
   "paddingBottom",
-  "paddingLeft"
+  "paddingLeft",
+  "marginHorizontal",
+  "marginVertical",
+  "marginTop",
+  "marginRight",
+  "marginBottom",
+  "marginLeft"
 ]);
 
 const DEFAULT_FILL_HEX = "#000000";
@@ -74,6 +115,26 @@ const DEFAULT_BASE_FILL_CSS = buildAdjustColorCss(DEFAULT_BASE_FILL_HEX, DEFAULT
 const DEFAULT_FILL_OVERLAY_LAYER = `linear-gradient(${DEFAULT_FILL_CSS}, ${DEFAULT_FILL_CSS})`;
 const DEFAULT_SHADOW_ALPHA = 0.2;
 const ADJUST_MAX_BORDER_RADIUS = 999;
+const DEFAULT_OUTLINE_HEX = "#000000";
+const DEFAULT_OUTLINE_ALPHA = 1;
+const DEFAULT_OUTLINE_CSS = buildAdjustColorCss(DEFAULT_OUTLINE_HEX, DEFAULT_OUTLINE_ALPHA);
+const DEFAULT_OUTLINE_WIDTH = 1;
+const DEFAULT_OUTLINE_DASH = 4;
+const DEFAULT_OUTLINE_GAP = 4;
+const OUTLINE_DATA_ATTRS = [
+  "chatContextPickerStroke",
+  "chatContextPickerStrokeStyle",
+  "chatContextPickerStrokeFallback",
+  "chatContextPickerBorderDash"
+];
+const OUTLINE_CSS_VARS = [
+  "--chat-context-picker-stroke-width",
+  "--chat-context-picker-stroke-color",
+  "--chat-context-picker-stroke-bg",
+  "--chat-context-picker-border-width",
+  "--chat-context-picker-border-bg"
+];
+const REPLACED_STROKE_TAGS = new Set(["IMG", "INPUT", "VIDEO", "CANVAS", "IFRAME", "HR", "TEXTAREA", "SELECT"]);
 
 function getAdjustTargetElement(target) {
   const element = getTargetElement(target);
@@ -288,12 +349,230 @@ function parseAdjustSizeLimitKey(key) {
 }
 
 function getInlineSizeLimitValue(element, prop, mode) {
-  const styleProp = getAdjustSizeLimitProp(prop, mode);
-  const value = element?.style?.[styleProp] || "";
-  if (!value) {
+  if (!(element instanceof Element)) {
     return "";
   }
-  return String(parsePixelValue(value, 0));
+
+  const normalizedProp = prop === "height" ? "height" : "width";
+  const normalizedMode = mode === "min" ? "min" : "max";
+  const styleProp = getAdjustSizeLimitProp(normalizedProp, normalizedMode);
+  const inlineValue = String(element.style?.[styleProp] || "").trim().toLowerCase();
+
+  if (inlineValue === "none" || inlineValue === "auto") {
+    return "";
+  }
+
+  const styles = window.getComputedStyle(element);
+  const extra = getAdjustBorderBoxExtra(styles, normalizedProp);
+
+  if (inlineValue) {
+    if (/^\d+(?:\.\d+)?px$/i.test(inlineValue)) {
+      const parsed = Number.parseFloat(inlineValue);
+      if (!Number.isFinite(parsed) || (normalizedMode === "min" && parsed <= 0)) {
+        return "";
+      }
+      return String(Math.max(0, Math.round(parsed + extra)));
+    }
+    const parsed = parsePixelValue(inlineValue, 0);
+    if (normalizedMode === "min" && parsed <= 0) {
+      return "";
+    }
+    return String(Math.max(0, parsed));
+  }
+
+  const computedValue = String(styles?.[styleProp] || "").trim().toLowerCase();
+  if (!/^\d+(?:\.\d+)?px$/i.test(computedValue)) {
+    return "";
+  }
+
+  const parsedComputed = Number.parseFloat(computedValue);
+  if (!Number.isFinite(parsedComputed)) {
+    return "";
+  }
+  if (normalizedMode === "min" && parsedComputed <= 0) {
+    return "";
+  }
+  return String(Math.max(0, Math.round(parsedComputed + extra)));
+}
+
+function getAdjustBorderBoxExtra(styles, prop) {
+  if (!styles || styles.boxSizing !== "content-box") {
+    return 0;
+  }
+  if (prop === "height") {
+    return (
+      (Number.parseFloat(styles.paddingTop) || 0) +
+      (Number.parseFloat(styles.paddingBottom) || 0) +
+      (Number.parseFloat(styles.borderTopWidth) || 0) +
+      (Number.parseFloat(styles.borderBottomWidth) || 0)
+    );
+  }
+  return (
+    (Number.parseFloat(styles.paddingLeft) || 0) +
+    (Number.parseFloat(styles.paddingRight) || 0) +
+    (Number.parseFloat(styles.borderLeftWidth) || 0) +
+    (Number.parseFloat(styles.borderRightWidth) || 0)
+  );
+}
+
+function getAdjustResolvedSizeValue(element, styles, rect, prop, mode) {
+  const normalizedProp = prop === "height" ? "height" : "width";
+  const measured = Math.round(normalizedProp === "height" ? rect.height : rect.width);
+  if (mode !== "fixed" || !(element instanceof Element)) {
+    return measured;
+  }
+
+  const inlineValue = String(element.style[normalizedProp] || "").trim();
+  if (/^-?\d+(?:\.\d+)?px$/i.test(inlineValue)) {
+    const parsed = Number.parseFloat(inlineValue);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, Math.round(parsed + getAdjustBorderBoxExtra(styles, normalizedProp)));
+    }
+  }
+
+  return measured;
+}
+
+function applyAdjustFixedSize(target, element, prop, targetPx) {
+  if (!(element instanceof Element)) {
+    return;
+  }
+
+  const normalizedProp = prop === "height" ? "height" : "width";
+  const normalizedTarget = Math.max(0, Math.round(clampNumber(targetPx, 0, 9999, 0)));
+  const styles = window.getComputedStyle(element);
+  const extra = getAdjustBorderBoxExtra(styles, normalizedProp);
+  const cssPx = Math.max(0, Math.round(normalizedTarget - extra));
+  element.style[normalizedProp] = `${cssPx}px`;
+}
+
+function getAdjustSizeTargetElement(target) {
+  const element = getAdjustTargetElement(target);
+  if (!(element instanceof Element)) {
+    return element;
+  }
+
+  if (isSvgResourceTarget(target)) {
+    return getSvgResourceRoot(element) || element;
+  }
+
+  return element;
+}
+
+function isAdjustAspectRatioLocked(target) {
+  const persistedTarget = findSelectedTarget(target) || target;
+  return Boolean(persistedTarget?.adjustAspectRatioLocked);
+}
+
+function measureElementAspectRatio(element) {
+  if (!(element instanceof Element)) {
+    return 1;
+  }
+
+  const rect = element.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    return rect.width / rect.height;
+  }
+
+  return 1;
+}
+
+function getAdjustAspectRatio(target) {
+  const persistedTarget = findSelectedTarget(target) || target;
+  const storedRatio = persistedTarget?.adjustAspectRatio;
+  if (Number.isFinite(storedRatio) && storedRatio > 0) {
+    return storedRatio;
+  }
+
+  const sizeElement = getAdjustSizeTargetElement(target);
+  const measured = measureElementAspectRatio(sizeElement);
+  if (persistedTarget) {
+    persistedTarget.adjustAspectRatio = measured;
+  }
+  return measured;
+}
+
+function syncAdjustAspectLockControl(target) {
+  const button = state.adjustControls?.aspectLockButton;
+  if (!button) {
+    return;
+  }
+
+  const locked = isAdjustAspectRatioLocked(target);
+  const label = locked ? "取消锁定宽高比" : "锁定宽高比";
+  button.dataset.state = locked ? "active" : "inactive";
+  button.setAttribute("aria-pressed", locked ? "true" : "false");
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
+}
+
+function toggleAdjustAspectRatioLock() {
+  if (!state.adjustTarget) {
+    return;
+  }
+
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (!persistedTarget) {
+    return;
+  }
+
+  const nextLocked = !Boolean(persistedTarget.adjustAspectRatioLocked);
+  persistedTarget.adjustAspectRatioLocked = nextLocked;
+  if (nextLocked) {
+    const sizeElement = getAdjustSizeTargetElement(persistedTarget);
+    persistedTarget.adjustAspectRatio = measureElementAspectRatio(sizeElement);
+  }
+
+  syncAdjustAspectLockControl(persistedTarget);
+}
+
+function applyAdjustSizeWithAspectRatio(target, fallbackElement, prop, rawValue, { sync = true } = {}) {
+  const normalizedProp = prop === "height" ? "height" : "width";
+  const otherProp = normalizedProp === "width" ? "height" : "width";
+  const sizeElement = getAdjustSizeTargetElement(target) || fallbackElement;
+  if (!(sizeElement instanceof Element)) {
+    return;
+  }
+
+  const nextValue = Math.max(0, Math.round(clampNumber(rawValue, 0, 9999, 0)));
+  setStoredAdjustSizeInputMode(target, normalizedProp, "fixed");
+  applyAdjustFixedSize(target, sizeElement, normalizedProp, nextValue);
+
+  if (!isAdjustAspectRatioLocked(target)) {
+    return;
+  }
+
+  const ratio = getAdjustAspectRatio(target);
+  const linkedValue = Math.max(
+    0,
+    Math.round(
+      clampNumber(
+        normalizedProp === "width" ? nextValue / ratio : nextValue * ratio,
+        0,
+        9999,
+        0
+      )
+    )
+  );
+  const parentContext = getParentFlexContext(sizeElement);
+  const isOtherMainAxis =
+    (otherProp === "width" && parentContext.direction === "row") ||
+    (otherProp === "height" && parentContext.direction === "column");
+  if (getStoredAdjustSizeInputMode(target, otherProp, "fixed") !== "fixed") {
+    if (isOtherMainAxis) {
+      sizeElement.style.flexGrow = "0";
+      sizeElement.style.flexBasis = "auto";
+    }
+    if (sizeElement.style.alignSelf === "stretch") {
+      sizeElement.style.alignSelf = "";
+    }
+  }
+  setStoredAdjustSizeInputMode(target, otherProp, "fixed");
+  applyAdjustFixedSize(target, sizeElement, otherProp, linkedValue);
+
+  if (!sync && state.adjustControls?.[otherProp] && document.activeElement !== state.adjustControls[otherProp]) {
+    state.adjustControls[otherProp].value = String(linkedValue);
+  }
 }
 
 function normalizeHexColor(value) {
@@ -1399,14 +1678,43 @@ function refreshAdjustPopoverControlRefs() {
     textSection: state.adjustPopover.querySelector('[data-adjust-section="text"]'),
     textDivider: state.adjustPopover.querySelector('[data-adjust-divider="text"]'),
     layoutSection: state.adjustPopover.querySelector('[data-adjust-section="layout"]'),
+    layoutTitle: state.adjustPopover.querySelector('[data-adjust-layout-title]'),
     layoutDivider: state.adjustPopover.querySelector('[data-adjust-divider="layout"]'),
     layoutDirectionGroup: state.adjustPopover.querySelector('[data-adjust-layout-advanced="direction"]'),
+    layoutWrapToggle: state.adjustPopover.querySelector('[data-action="toggle-layout-wrap"]'),
     layoutAdvancedRow: state.adjustPopover.querySelector('[data-adjust-layout-advanced="alignment"]'),
+    aspectLockButton: state.adjustPopover.querySelector('[data-action="toggle-aspect-lock"]'),
     paddingSection: state.adjustPopover.querySelector('[data-adjust-section="padding"]'),
     paddingDivider: state.adjustPopover.querySelector('[data-adjust-divider="padding"]'),
     paddingTitle: state.adjustPopover.querySelector('[data-adjust-padding-title]'),
+    paddingSidesToggle: state.adjustPopover.querySelector('[data-action="toggle-padding-sides"]'),
+    paddingSidesGrid: state.adjustPopover.querySelector('[data-adjust-padding-sides]'),
+    paddingHorizontal: state.adjustPopover.querySelector('[data-adjust-input="paddingHorizontal"]'),
+    paddingVertical: state.adjustPopover.querySelector('[data-adjust-input="paddingVertical"]'),
+    paddingTop: state.adjustPopover.querySelector('[data-adjust-input="paddingTop"]'),
+    paddingRight: state.adjustPopover.querySelector('[data-adjust-input="paddingRight"]'),
+    paddingBottom: state.adjustPopover.querySelector('[data-adjust-input="paddingBottom"]'),
+    paddingLeft: state.adjustPopover.querySelector('[data-adjust-input="paddingLeft"]'),
+    marginSection: state.adjustPopover.querySelector('[data-adjust-section="margin"]'),
+    marginDivider: state.adjustPopover.querySelector('[data-adjust-divider="margin"]'),
+    marginTitle: state.adjustPopover.querySelector('[data-adjust-margin-title]'),
+    marginSidesToggle: state.adjustPopover.querySelector('[data-action="toggle-margin-sides"]'),
+    marginSidesGrid: state.adjustPopover.querySelector('[data-adjust-margin-sides]'),
+    marginHorizontal: state.adjustPopover.querySelector('[data-adjust-input="marginHorizontal"]'),
+    marginVertical: state.adjustPopover.querySelector('[data-adjust-input="marginVertical"]'),
+    marginTop: state.adjustPopover.querySelector('[data-adjust-input="marginTop"]'),
+    marginRight: state.adjustPopover.querySelector('[data-adjust-input="marginRight"]'),
+    marginBottom: state.adjustPopover.querySelector('[data-adjust-input="marginBottom"]'),
+    marginLeft: state.adjustPopover.querySelector('[data-adjust-input="marginLeft"]'),
     opacityRow: state.adjustPopover.querySelector('[data-adjust-appearance-row="opacity"]'),
     borderRadiusRow: state.adjustPopover.querySelector('[data-adjust-appearance-row="border-radius"]'),
+    borderRadiusToggle: state.adjustPopover.querySelector('[data-action="toggle-border-radius-corners"]'),
+    borderRadiusCornersGrid: state.adjustPopover.querySelector('[data-adjust-border-radius-corners]'),
+    borderRadius: state.adjustPopover.querySelector('[data-adjust-input="borderRadius"]'),
+    borderTopLeftRadius: state.adjustPopover.querySelector('[data-adjust-input="borderTopLeftRadius"]'),
+    borderTopRightRadius: state.adjustPopover.querySelector('[data-adjust-input="borderTopRightRadius"]'),
+    borderBottomRightRadius: state.adjustPopover.querySelector('[data-adjust-input="borderBottomRightRadius"]'),
+    borderBottomLeftRadius: state.adjustPopover.querySelector('[data-adjust-input="borderBottomLeftRadius"]'),
     resourceActions: state.adjustPopover.querySelector('[data-adjust-resource-actions]'),
     resourceDownloadButton: state.adjustPopover.querySelector('[data-action="download-resource"]'),
     fillStack: state.adjustPopover.querySelector('[data-adjust-stack="fill"]'),
@@ -1425,6 +1733,11 @@ function refreshAdjustPopoverControlRefs() {
     lineHeight: state.adjustPopover.querySelector('[data-adjust-input="lineHeight"]'),
     widthRow: state.adjustPopover.querySelector('[data-adjust-size-row="width"]'),
     heightRow: state.adjustPopover.querySelector('[data-adjust-size-row="height"]'),
+    gapRow: state.adjustPopover.querySelector('[data-adjust-gap-row="true"]'),
+    crossGapRow: state.adjustPopover.querySelector('[data-adjust-cross-gap-row="true"]'),
+    crossGapIcon: state.adjustPopover.querySelector('[data-adjust-cross-gap-icon]'),
+    gap: state.adjustPopover.querySelector('[data-adjust-input="gap"]'),
+    crossGap: state.adjustPopover.querySelector('[data-adjust-input="crossGap"]'),
     outerShadowRow: state.adjustPopover.querySelector('[data-adjust-row="shadow-outer"]'),
     innerShadowRow: state.adjustPopover.querySelector('[data-adjust-row="shadow-inner"]')
   };
@@ -1729,7 +2042,9 @@ function pasteAdjustLayerSelection() {
       persistedTarget.adjustStoredBackgroundColor = baseLayer.colorCss || DEFAULT_BASE_FILL_CSS;
       persistedTarget.adjustStoredBackgroundHex = baseLayer.colorHex || DEFAULT_BASE_FILL_HEX;
       persistedTarget.adjustStoredBackgroundImage =
-        baseEntry?.role === "base" && baseEntry.fillType === "gradient" ? (baseEntry.backgroundImage || "") : "";
+        baseEntry?.role === "base" && (baseEntry.fillType === "gradient" || baseEntry.fillType === "image")
+          ? (baseEntry.backgroundImage || "")
+          : "";
       shouldSelectBase = true;
 
       clipboardEntries.forEach((entry, index) => {
@@ -1859,6 +2174,23 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
     snapshot[prop] = element?.style?.[prop] || "";
     return snapshot;
   }, {});
+  const outlineAttrs = OUTLINE_DATA_ATTRS.reduce((snapshot, attr) => {
+    snapshot[attr] = element?.dataset?.[attr] || "";
+    return snapshot;
+  }, {});
+  const outlineVars = OUTLINE_CSS_VARS.reduce((snapshot, varName) => {
+    snapshot[varName] = element?.style?.getPropertyValue?.(varName) || "";
+    return snapshot;
+  }, {});
+  const storedOutline = element?.__chatContextPickerOutlineState || null;
+  const outlineMeta = storedOutline
+    ? {
+        border: storedOutline.border ? cloneOutlineState(storedOutline.border) : null,
+        strokes: Array.isArray(storedOutline.strokes)
+          ? storedOutline.strokes.map((layer) => cloneStrokeLayer(layer))
+          : []
+      }
+    : null;
   const children = element instanceof Element
     ? [...element.children].map((child) => ({
         element: child,
@@ -1878,7 +2210,7 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
       }
     : null;
 
-  return { self, children, svgPaint, text };
+  return { self, outlineAttrs, outlineVars, outlineMeta, children, svgPaint, text };
 }
 
 function applyAdjustableStyleSnapshot(element, snapshot) {
@@ -1889,6 +2221,37 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
   const ownSnapshot = snapshot.self || snapshot;
   for (const prop of ADJUSTABLE_STYLE_PROPS) {
     element.style[prop] = ownSnapshot[prop] || "";
+  }
+
+  const outlineAttrs = snapshot.outlineAttrs || {};
+  if (element.dataset) {
+    for (const attr of OUTLINE_DATA_ATTRS) {
+      if (outlineAttrs[attr]) {
+        element.dataset[attr] = outlineAttrs[attr];
+      } else {
+        delete element.dataset[attr];
+      }
+    }
+  }
+
+  const outlineVars = snapshot.outlineVars || {};
+  for (const varName of OUTLINE_CSS_VARS) {
+    if (outlineVars[varName]) {
+      element.style?.setProperty?.(varName, outlineVars[varName]);
+    } else {
+      element.style?.removeProperty?.(varName);
+    }
+  }
+
+  if (snapshot.outlineMeta) {
+    element.__chatContextPickerOutlineState = {
+      border: snapshot.outlineMeta.border ? cloneOutlineState(snapshot.outlineMeta.border) : null,
+      strokes: Array.isArray(snapshot.outlineMeta.strokes)
+        ? snapshot.outlineMeta.strokes.map((layer) => cloneStrokeLayer(layer))
+        : []
+    };
+  } else {
+    delete element.__chatContextPickerOutlineState;
   }
 
   if (Array.isArray(snapshot.children)) {
@@ -1917,6 +2280,35 @@ function areStyleSnapshotsEqual(a, b) {
   const bSelf = b?.self || b || {};
   const ownStylesEqual = ADJUSTABLE_STYLE_PROPS.every((prop) => (aSelf[prop] || "") === (bSelf[prop] || ""));
   if (!ownStylesEqual) {
+    return false;
+  }
+
+  const aOutlineAttrs = a?.outlineAttrs || {};
+  const bOutlineAttrs = b?.outlineAttrs || {};
+  if (!OUTLINE_DATA_ATTRS.every((attr) => (aOutlineAttrs[attr] || "") === (bOutlineAttrs[attr] || ""))) {
+    return false;
+  }
+
+  const aOutlineVars = a?.outlineVars || {};
+  const bOutlineVars = b?.outlineVars || {};
+  if (!OUTLINE_CSS_VARS.every((varName) => (aOutlineVars[varName] || "") === (bOutlineVars[varName] || ""))) {
+    return false;
+  }
+
+  const aOutlineMeta = a?.outlineMeta || null;
+  const bOutlineMeta = b?.outlineMeta || null;
+  if (Boolean(aOutlineMeta?.border) !== Boolean(bOutlineMeta?.border)) {
+    return false;
+  }
+  if (aOutlineMeta?.border && !isSameOutlineState(aOutlineMeta.border, bOutlineMeta.border)) {
+    return false;
+  }
+  const aStrokes = Array.isArray(aOutlineMeta?.strokes) ? aOutlineMeta.strokes : [];
+  const bStrokes = Array.isArray(bOutlineMeta?.strokes) ? bOutlineMeta.strokes : [];
+  if (aStrokes.length !== bStrokes.length) {
+    return false;
+  }
+  if (!aStrokes.every((layer, idx) => isSameOutlineState(layer, bStrokes[idx]))) {
     return false;
   }
 
@@ -2103,14 +2495,27 @@ function formatAdjustColorValue(value) {
   return parsed ? parsed.label : "无填充";
 }
 
-function getResolvedBorderRadius(styles, rect) {
+function getResolvedBorderRadiusCorners(styles, rect) {
   const basis = Math.min(rect.width || 0, rect.height || 0);
-  return normalizeAdjustBorderRadius(Math.max(
-    parseLengthValue(styles.borderTopLeftRadius, basis, 0),
-    parseLengthValue(styles.borderTopRightRadius, basis, 0),
-    parseLengthValue(styles.borderBottomRightRadius, basis, 0),
-    parseLengthValue(styles.borderBottomLeftRadius, basis, 0)
-  ));
+  return {
+    topLeft: normalizeAdjustBorderRadius(parseLengthValue(styles.borderTopLeftRadius, basis, 0)),
+    topRight: normalizeAdjustBorderRadius(parseLengthValue(styles.borderTopRightRadius, basis, 0)),
+    bottomRight: normalizeAdjustBorderRadius(parseLengthValue(styles.borderBottomRightRadius, basis, 0)),
+    bottomLeft: normalizeAdjustBorderRadius(parseLengthValue(styles.borderBottomLeftRadius, basis, 0))
+  };
+}
+
+function areBorderRadiusCornersUniform(corners) {
+  return (
+    corners.topLeft === corners.topRight &&
+    corners.topRight === corners.bottomRight &&
+    corners.bottomRight === corners.bottomLeft
+  );
+}
+
+function getResolvedBorderRadius(styles, rect) {
+  const corners = getResolvedBorderRadiusCorners(styles, rect);
+  return Math.max(corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft);
 }
 
 function getSvgPaintColor(value, styles) {
@@ -2156,6 +2561,24 @@ function getSvgPaintFillInfo(styles, element) {
   };
 }
 
+function hasCssBackgroundImageUrl(backgroundImage) {
+  return /url\s*\(/i.test(String(backgroundImage || ""));
+}
+
+function extractFirstBackgroundImageUrl(backgroundImage) {
+  const match = String(backgroundImage || "").match(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"'\s]+))\s*\)/i);
+  return (match?.[1] || match?.[2] || match?.[3] || "").trim();
+}
+
+function buildImageFillSwatchCss(backgroundImage) {
+  const imageUrl = extractFirstBackgroundImageUrl(backgroundImage);
+  if (!imageUrl) {
+    return String(backgroundImage || "");
+  }
+
+  return `url("${imageUrl.replace(/["\\]/g, "\\$&")}")`;
+}
+
 function getAdjustFillInfo(styles, element = null) {
   if (isSvgResourceElement(element)) {
     return getSvgPaintFillInfo(styles, element);
@@ -2167,7 +2590,19 @@ function getAdjustFillInfo(styles, element = null) {
     : parseAdjustColor(styles.backgroundColor);
   const backgroundColor = parsedColor?.hex || "";
   const backgroundColorCss = parsedColor?.css || "";
-  const isGradient = /gradient/i.test(backgroundImage);
+  const isImage = hasCssBackgroundImageUrl(backgroundImage);
+  const isGradient = !isImage && /gradient/i.test(backgroundImage);
+
+  if (isImage) {
+    return {
+      backgroundColor,
+      backgroundColorCss,
+      backgroundImage,
+      backgroundVisible: true,
+      fillType: "image",
+      fillLabel: "图片"
+    };
+  }
 
   if (isGradient) {
     return {
@@ -2210,6 +2645,8 @@ function hydrateAdjustLayerState(target, values = null) {
   persistedTarget.adjustStoredBackgroundImage = currentValues.backgroundImage || "";
   persistedTarget.adjustSvgPaintProp = currentValues.svgPaintProp || persistedTarget.adjustSvgPaintProp || "fill";
   persistedTarget.adjustFillOverlayLayers = [];
+  persistedTarget.adjustBorderState = readComputedBorderState(element);
+  persistedTarget.adjustStrokeLayers = readComputedStrokeLayers(element);
   applyComputedShadowStateToTarget(persistedTarget, styles.boxShadow);
 
   return persistedTarget;
@@ -2224,6 +2661,8 @@ function hasPersistedAdjustLayerState(target) {
       Array.isArray(target.adjustFillOverlayLayers) ||
       typeof target.adjustFillType === "string" ||
       Array.isArray(target.adjustAddedOuterShadowLayers) ||
+      target.adjustBorderState !== undefined ||
+      Array.isArray(target.adjustStrokeLayers) ||
       target.adjustStoredGap !== undefined ||
       target.adjustStoredBackgroundColor !== undefined ||
       target.adjustStoredBackgroundImage !== undefined ||
@@ -2323,6 +2762,17 @@ function ensureAdjustLayerState(target, values = null) {
   persistedTarget.adjustShadowInnerVisible = false;
   if (!persistedTarget.adjustShadowActiveLayer) {
     persistedTarget.adjustShadowActiveLayer = persistedTarget.adjustAddedOuterShadowLayers[0]?.type || "outer";
+  }
+  const outlineElement = getAdjustTargetElement(persistedTarget);
+  if (!persistedTarget.adjustBorderState) {
+    persistedTarget.adjustBorderState = readComputedBorderState(outlineElement);
+  } else {
+    persistedTarget.adjustBorderState = normalizeOutlineState(persistedTarget.adjustBorderState);
+  }
+  if (!Array.isArray(persistedTarget.adjustStrokeLayers)) {
+    persistedTarget.adjustStrokeLayers = readComputedStrokeLayers(outlineElement);
+  } else {
+    persistedTarget.adjustStrokeLayers = persistedTarget.adjustStrokeLayers.map((layer) => normalizeStrokeLayer(layer));
   }
 
   return persistedTarget;
@@ -2447,7 +2897,10 @@ function applyFillLayerState(target) {
     return;
   }
 
-  if (persistedTarget.adjustFillType === "gradient" && persistedTarget.adjustStoredBackgroundImage) {
+  if (
+    (persistedTarget.adjustFillType === "gradient" || persistedTarget.adjustFillType === "image") &&
+    persistedTarget.adjustStoredBackgroundImage
+  ) {
     const layers = [
       ...(persistedTarget.adjustFillOverlayLayers || [])
         .filter((layer) => layer?.visible !== false)
@@ -2488,6 +2941,945 @@ function formatShadowConfigToDropShadow(config) {
   const green = Number.parseInt(hex.slice(3, 5), 16);
   const blue = Number.parseInt(hex.slice(5, 7), 16);
   return `drop-shadow(${Math.round(config.x)}px ${Math.round(config.y)}px ${Math.round(config.blur)}px rgba(${red}, ${green}, ${blue}, ${alpha}))`;
+}
+
+function getDefaultOutlineState() {
+  return {
+    enabled: false,
+    visible: false,
+    width: DEFAULT_OUTLINE_WIDTH,
+    style: "solid",
+    dashLength: DEFAULT_OUTLINE_DASH,
+    gapLength: DEFAULT_OUTLINE_GAP,
+    colorHex: DEFAULT_OUTLINE_HEX,
+    colorCss: DEFAULT_OUTLINE_CSS
+  };
+}
+
+function cloneOutlineState(entry) {
+  const base = getDefaultOutlineState();
+  if (!entry) {
+    return base;
+  }
+  return {
+    enabled: Boolean(entry.enabled),
+    visible: entry.visible !== false && Boolean(entry.enabled),
+    width: Math.max(0, Math.round(clampNumber(entry.width, 0, 999, DEFAULT_OUTLINE_WIDTH))),
+    style: entry.style === "dashed" ? "dashed" : "solid",
+    dashLength: Math.max(1, Math.round(clampNumber(entry.dashLength, 1, 999, DEFAULT_OUTLINE_DASH))),
+    gapLength: Math.max(1, Math.round(clampNumber(entry.gapLength, 1, 999, DEFAULT_OUTLINE_GAP))),
+    colorHex: normalizeHexColor(entry.colorHex || DEFAULT_OUTLINE_HEX) || DEFAULT_OUTLINE_HEX,
+    colorCss: String(entry.colorCss || entry.colorHex || DEFAULT_OUTLINE_CSS)
+  };
+}
+
+function normalizeOutlineState(entry) {
+  const fallback = getDefaultOutlineState();
+  if (!entry) {
+    return fallback;
+  }
+  const parsedColor = parseAdjustColor(entry.colorCss || entry.colorHex || DEFAULT_OUTLINE_CSS);
+  const colorHex = parsedColor?.hex || normalizeHexColor(entry.colorHex || DEFAULT_OUTLINE_HEX) || DEFAULT_OUTLINE_HEX;
+  const colorCss = parsedColor?.css || entry.colorCss || buildAdjustColorCss(colorHex, DEFAULT_OUTLINE_ALPHA);
+  return {
+    enabled: Boolean(entry.enabled),
+    visible: Boolean(entry.enabled) && entry.visible !== false,
+    width: Math.max(0, Math.round(clampNumber(entry.width, 0, 999, DEFAULT_OUTLINE_WIDTH))),
+    style: entry.style === "dashed" ? "dashed" : "solid",
+    dashLength: Math.max(1, Math.round(clampNumber(entry.dashLength, 1, 999, DEFAULT_OUTLINE_DASH))),
+    gapLength: Math.max(1, Math.round(clampNumber(entry.gapLength, 1, 999, DEFAULT_OUTLINE_GAP))),
+    colorHex,
+    colorCss
+  };
+}
+
+function isSameOutlineState(first, second) {
+  const a = normalizeOutlineState(first);
+  const b = normalizeOutlineState(second);
+  return (
+    a.enabled === b.enabled &&
+    a.visible === b.visible &&
+    a.width === b.width &&
+    a.style === b.style &&
+    a.dashLength === b.dashLength &&
+    a.gapLength === b.gapLength &&
+    a.colorHex === b.colorHex &&
+    a.colorCss === b.colorCss
+  );
+}
+
+function getOutlineStateKey(kind) {
+  return kind === "stroke" ? "adjustStrokeState" : "adjustBorderState";
+}
+
+function readComputedBorderState(element) {
+  if (!(element instanceof Element)) {
+    return getDefaultOutlineState();
+  }
+  if (element.__chatContextPickerOutlineState?.border) {
+    return cloneOutlineState(element.__chatContextPickerOutlineState.border);
+  }
+  const styles = window.getComputedStyle(element);
+  const sides = [
+    { width: styles.borderTopWidth, style: styles.borderTopStyle, color: styles.borderTopColor },
+    { width: styles.borderRightWidth, style: styles.borderRightStyle, color: styles.borderRightColor },
+    { width: styles.borderBottomWidth, style: styles.borderBottomStyle, color: styles.borderBottomColor },
+    { width: styles.borderLeftWidth, style: styles.borderLeftStyle, color: styles.borderLeftColor }
+  ];
+  const activeSide = sides.find(
+    (side) => parsePixelValue(side.width, 0) > 0 && side.style && side.style !== "none" && side.style !== "hidden"
+  );
+  if (!activeSide) {
+    return getDefaultOutlineState();
+  }
+  const parsedColor = parseAdjustColor(activeSide.color || DEFAULT_OUTLINE_CSS);
+  const isDashed = activeSide.style === "dashed" || activeSide.style === "dotted";
+  return normalizeOutlineState({
+    enabled: true,
+    visible: true,
+    width: Math.max(1, parsePixelValue(activeSide.width, DEFAULT_OUTLINE_WIDTH)),
+    style: isDashed ? "dashed" : "solid",
+    dashLength: DEFAULT_OUTLINE_DASH,
+    gapLength: DEFAULT_OUTLINE_GAP,
+    colorHex: parsedColor?.hex || DEFAULT_OUTLINE_HEX,
+    colorCss: parsedColor?.css || activeSide.color || DEFAULT_OUTLINE_CSS
+  });
+}
+
+function cloneStrokeLayer(layer) {
+  const base = cloneOutlineState({ ...layer, enabled: true });
+  return {
+    ...base,
+    id: layer?.id || createAdjustLayerId("stroke"),
+    enabled: true,
+    visible: layer?.visible !== false
+  };
+}
+
+function normalizeStrokeLayer(layer) {
+  const normalized = normalizeOutlineState({ ...layer, enabled: true });
+  return {
+    ...normalized,
+    id: layer?.id || createAdjustLayerId("stroke"),
+    enabled: true,
+    visible: layer?.visible !== false
+  };
+}
+
+function readComputedStrokeLayers(element) {
+  if (!(element instanceof Element)) {
+    return [];
+  }
+  if (Array.isArray(element.__chatContextPickerOutlineState?.strokes)) {
+    return element.__chatContextPickerOutlineState.strokes.map((layer) => cloneStrokeLayer(layer));
+  }
+  return [];
+}
+
+function syncTargetOutlineStateFromElement(target) {
+  const persistedTarget = findSelectedTarget(target) || target;
+  if (!persistedTarget) {
+    return;
+  }
+  const element = getAdjustTargetElement(persistedTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  persistedTarget.adjustBorderState = readComputedBorderState(element);
+  persistedTarget.adjustStrokeLayers = readComputedStrokeLayers(element);
+}
+
+function buildRoundedRectSvgPath(width, height, inset, tl, tr, br, bl) {
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const x0 = inset;
+  const y0 = inset;
+  const innerW = Math.max(0.5, w - inset * 2);
+  const innerH = Math.max(0.5, h - inset * 2);
+  const maxR = Math.min(innerW / 2, innerH / 2);
+  const rTL = Math.max(0, Math.min(maxR, (Number(tl) || 0) - inset));
+  const rTR = Math.max(0, Math.min(maxR, (Number(tr) || 0) - inset));
+  const rBR = Math.max(0, Math.min(maxR, (Number(br) || 0) - inset));
+  const rBL = Math.max(0, Math.min(maxR, (Number(bl) || 0) - inset));
+  const x1 = x0 + innerW;
+  const y1 = y0 + innerH;
+
+  return [
+    `M ${x0 + rTL} ${y0}`,
+    `H ${x1 - rTR}`,
+    rTR > 0 ? `A ${rTR} ${rTR} 0 0 1 ${x1} ${y0 + rTR}` : "",
+    `V ${y1 - rBR}`,
+    rBR > 0 ? `A ${rBR} ${rBR} 0 0 1 ${x1 - rBR} ${y1}` : "",
+    `H ${x0 + rBL}`,
+    rBL > 0 ? `A ${rBL} ${rBL} 0 0 1 ${x0} ${y1 - rBL}` : "",
+    `V ${y0 + rTL}`,
+    rTL > 0 ? `A ${rTL} ${rTL} 0 0 1 ${x0 + rTL} ${y0}` : "",
+    "Z"
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function buildDashedOutlineSvgDataUri({ width, height, strokeWidth, colorCss, dashLength, gapLength, radii }) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const sw = Math.max(0, Number(strokeWidth) || 0);
+  const inset = sw / 2;
+  const pathD = buildRoundedRectSvgPath(
+    w,
+    h,
+    inset,
+    radii?.tl || 0,
+    radii?.tr || 0,
+    radii?.br || 0,
+    radii?.bl || 0
+  );
+  const dash = Math.max(1, Math.round(Number(dashLength) || DEFAULT_OUTLINE_DASH));
+  const gap = Math.max(1, Math.round(Number(gapLength) || DEFAULT_OUTLINE_GAP));
+  const safeColor = String(colorCss || DEFAULT_OUTLINE_CSS).replace(/"/g, "'");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none"><path d="${pathD}" fill="none" stroke="${safeColor}" stroke-width="${sw}" stroke-dasharray="${dash} ${gap}"/></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function getElementBorderRadii(element) {
+  const styles = window.getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  const basis = Math.min(rect.width || 0, rect.height || 0);
+  return {
+    tl: parseLengthValue(styles.borderTopLeftRadius, basis, 0),
+    tr: parseLengthValue(styles.borderTopRightRadius, basis, 0),
+    br: parseLengthValue(styles.borderBottomRightRadius, basis, 0),
+    bl: parseLengthValue(styles.borderBottomLeftRadius, basis, 0)
+  };
+}
+
+function buildCompositeStrokeSvgDataUri({ width, height, layers, radii }) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  // UI stack is top-to-bottom (index 0 on top); SVG paints earlier nodes below later nodes.
+  const paths = [...layers]
+    .reverse()
+    .map((layer) => {
+      const sw = Math.max(0, Number(layer.width) || 0);
+      if (sw <= 0) {
+        return "";
+      }
+      const pathD = buildRoundedRectSvgPath(
+        w,
+        h,
+        sw / 2,
+        radii?.tl || 0,
+        radii?.tr || 0,
+        radii?.br || 0,
+        radii?.bl || 0
+      );
+      const safeColor = String(layer.colorCss || DEFAULT_OUTLINE_CSS).replace(/"/g, "'");
+      const dashAttr =
+        layer.style === "dashed"
+          ? ` stroke-dasharray="${Math.max(1, Math.round(Number(layer.dashLength) || DEFAULT_OUTLINE_DASH))} ${Math.max(1, Math.round(Number(layer.gapLength) || DEFAULT_OUTLINE_GAP))}"`
+          : "";
+      return `<path d="${pathD}" fill="none" stroke="${safeColor}" stroke-width="${sw}"${dashAttr}/>`;
+    })
+    .filter(Boolean)
+    .join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none">${paths}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function persistElementOutlineMeta(element, kind, nextState) {
+  if (!(element instanceof Element)) {
+    return;
+  }
+  const existing = element.__chatContextPickerOutlineState || {};
+  element.__chatContextPickerOutlineState = {
+    border: kind === "border" ? cloneOutlineState(nextState) : existing.border || null,
+    strokes:
+      kind === "stroke"
+        ? (Array.isArray(nextState) ? nextState.map((layer) => cloneStrokeLayer(layer)) : [])
+        : Array.isArray(existing.strokes)
+          ? existing.strokes
+          : []
+  };
+}
+
+function applyBorderLayerState(target) {
+  const persistedTarget = ensureAdjustLayerState(target);
+  const element = getAdjustTargetElement(persistedTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+
+  const borderState = normalizeOutlineState(persistedTarget.adjustBorderState);
+  persistedTarget.adjustBorderState = borderState;
+  persistElementOutlineMeta(element, "border", borderState);
+
+  const clearBorderDashArtifacts = () => {
+    delete element.dataset.chatContextPickerBorderDash;
+    element.style.removeProperty("--chat-context-picker-border-width");
+    element.style.removeProperty("--chat-context-picker-border-bg");
+  };
+
+  if (!borderState.enabled || !borderState.visible || borderState.width <= 0) {
+    clearBorderDashArtifacts();
+    element.style.borderTopWidth = "0px";
+    element.style.borderRightWidth = "0px";
+    element.style.borderBottomWidth = "0px";
+    element.style.borderLeftWidth = "0px";
+    element.style.borderTopStyle = "none";
+    element.style.borderRightStyle = "none";
+    element.style.borderBottomStyle = "none";
+    element.style.borderLeftStyle = "none";
+    element.style.borderTopColor = "transparent";
+    element.style.borderRightColor = "transparent";
+    element.style.borderBottomColor = "transparent";
+    element.style.borderLeftColor = "transparent";
+    return;
+  }
+
+  const widthCss = `${borderState.width}px`;
+  element.style.borderTopWidth = widthCss;
+  element.style.borderRightWidth = widthCss;
+  element.style.borderBottomWidth = widthCss;
+  element.style.borderLeftWidth = widthCss;
+
+  if (borderState.style === "solid") {
+    clearBorderDashArtifacts();
+    element.style.borderTopStyle = "solid";
+    element.style.borderRightStyle = "solid";
+    element.style.borderBottomStyle = "solid";
+    element.style.borderLeftStyle = "solid";
+    element.style.borderTopColor = borderState.colorCss;
+    element.style.borderRightColor = borderState.colorCss;
+    element.style.borderBottomColor = borderState.colorCss;
+    element.style.borderLeftColor = borderState.colorCss;
+    return;
+  }
+
+  // Dashed box-model border: replaced elements fall back to native CSS dashed border;
+  // normal elements keep exact box-model space via transparent border + ::before SVG dash.
+  if (REPLACED_STROKE_TAGS.has(element.tagName)) {
+    clearBorderDashArtifacts();
+    element.style.borderTopStyle = "dashed";
+    element.style.borderRightStyle = "dashed";
+    element.style.borderBottomStyle = "dashed";
+    element.style.borderLeftStyle = "dashed";
+    element.style.borderTopColor = borderState.colorCss;
+    element.style.borderRightColor = borderState.colorCss;
+    element.style.borderBottomColor = borderState.colorCss;
+    element.style.borderLeftColor = borderState.colorCss;
+    return;
+  }
+
+  const computedStyles = window.getComputedStyle(element);
+  if (computedStyles.position === "static") {
+    element.style.position = "relative";
+  }
+
+  element.style.borderTopStyle = "solid";
+  element.style.borderRightStyle = "solid";
+  element.style.borderBottomStyle = "solid";
+  element.style.borderLeftStyle = "solid";
+  element.style.borderTopColor = "transparent";
+  element.style.borderRightColor = "transparent";
+  element.style.borderBottomColor = "transparent";
+  element.style.borderLeftColor = "transparent";
+
+  const rect = element.getBoundingClientRect();
+  const radii = getElementBorderRadii(element);
+  const svgUri = buildDashedOutlineSvgDataUri({
+    width: rect.width || element.offsetWidth || 1,
+    height: rect.height || element.offsetHeight || 1,
+    strokeWidth: borderState.width,
+    colorCss: borderState.colorCss,
+    dashLength: borderState.dashLength,
+    gapLength: borderState.gapLength,
+    radii
+  });
+
+  element.dataset.chatContextPickerBorderDash = "true";
+  element.style.setProperty("--chat-context-picker-border-width", widthCss);
+  element.style.setProperty("--chat-context-picker-border-bg", `url("${svgUri}")`);
+}
+
+function applyStrokeLayerState(target) {
+  const persistedTarget = ensureAdjustLayerState(target);
+  const element = getAdjustTargetElement(persistedTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+
+  const strokeLayers = (persistedTarget.adjustStrokeLayers || []).map((layer) => normalizeStrokeLayer(layer));
+  persistedTarget.adjustStrokeLayers = strokeLayers;
+  persistElementOutlineMeta(element, "stroke", strokeLayers);
+
+  const clearStrokeArtifacts = () => {
+    if (element.dataset) {
+      delete element.dataset.chatContextPickerStroke;
+      delete element.dataset.chatContextPickerStrokeStyle;
+    }
+    element.style?.removeProperty?.("--chat-context-picker-stroke-width");
+    element.style?.removeProperty?.("--chat-context-picker-stroke-color");
+    element.style?.removeProperty?.("--chat-context-picker-stroke-bg");
+    if (element.dataset?.chatContextPickerStrokeFallback === "true") {
+      element.style.outline = "";
+      element.style.outlineOffset = "";
+      delete element.dataset.chatContextPickerStrokeFallback;
+    }
+  };
+
+  const visibleLayers = strokeLayers.filter((layer) => layer.visible !== false && layer.width > 0);
+  if (!visibleLayers.length) {
+    clearStrokeArtifacts();
+    return;
+  }
+
+  if (REPLACED_STROKE_TAGS.has(element.tagName)) {
+    const topLayer = visibleLayers[0];
+    const widthCss = `${topLayer.width}px`;
+    if (element.dataset) {
+      delete element.dataset.chatContextPickerStroke;
+      delete element.dataset.chatContextPickerStrokeStyle;
+      element.dataset.chatContextPickerStrokeFallback = "true";
+    }
+    element.style?.removeProperty?.("--chat-context-picker-stroke-width");
+    element.style?.removeProperty?.("--chat-context-picker-stroke-color");
+    element.style?.removeProperty?.("--chat-context-picker-stroke-bg");
+    element.style.outline = `${widthCss} ${topLayer.style} ${topLayer.colorCss}`;
+    element.style.outlineOffset = `-${widthCss}`;
+    return;
+  }
+
+  if (element.dataset?.chatContextPickerStrokeFallback === "true") {
+    element.style.outline = "";
+    element.style.outlineOffset = "";
+    delete element.dataset.chatContextPickerStrokeFallback;
+  }
+
+  const computedStyles = window.getComputedStyle(element);
+  if (computedStyles.position === "static") {
+    element.style.position = "relative";
+  }
+
+  element.dataset.chatContextPickerStroke = "true";
+
+  // Single solid layer uses native ::after border for resolution-independent crispness;
+  // multi-layer or dashed strokes render all visible layers in a single composite SVG.
+  if (visibleLayers.length === 1 && visibleLayers[0].style === "solid") {
+    const onlyLayer = visibleLayers[0];
+    element.dataset.chatContextPickerStrokeStyle = "solid";
+    element.style?.setProperty?.("--chat-context-picker-stroke-width", `${onlyLayer.width}px`);
+    element.style?.setProperty?.("--chat-context-picker-stroke-color", onlyLayer.colorCss);
+    element.style?.removeProperty?.("--chat-context-picker-stroke-bg");
+    return;
+  }
+
+  element.dataset.chatContextPickerStrokeStyle = "dashed";
+  const borderTop = parsePixelValue(computedStyles.borderTopWidth, 0);
+  const borderLeft = parsePixelValue(computedStyles.borderLeftWidth, 0);
+  const rect = element.getBoundingClientRect();
+  const boxWidth = element.clientWidth || Math.max(1, (rect.width || 1) - borderLeft * 2);
+  const boxHeight = element.clientHeight || Math.max(1, (rect.height || 1) - borderTop * 2);
+  const outerRadii = getElementBorderRadii(element);
+  const borderInset = Math.max(borderTop, borderLeft);
+  const innerRadii = {
+    tl: Math.max(0, outerRadii.tl - borderInset),
+    tr: Math.max(0, outerRadii.tr - borderInset),
+    br: Math.max(0, outerRadii.br - borderInset),
+    bl: Math.max(0, outerRadii.bl - borderInset)
+  };
+  const svgUri = buildCompositeStrokeSvgDataUri({
+    width: boxWidth,
+    height: boxHeight,
+    layers: visibleLayers,
+    radii: innerRadii
+  });
+
+  element.style?.removeProperty?.("--chat-context-picker-stroke-width");
+  element.style?.removeProperty?.("--chat-context-picker-stroke-color");
+  element.style?.setProperty?.("--chat-context-picker-stroke-bg", `url("${svgUri}")`);
+}
+
+function applyOutlineLayerState(target, kind) {
+  if (kind === "stroke") {
+    applyStrokeLayerState(target);
+  } else {
+    applyBorderLayerState(target);
+  }
+}
+
+function refreshActiveDashedOutlines(target) {
+  const persistedTarget = findSelectedTarget(target) || target;
+  if (!persistedTarget || isTextAdjustTarget(persistedTarget) || isSvgResourceTarget(persistedTarget)) {
+    return;
+  }
+  if (
+    persistedTarget.adjustBorderState?.enabled &&
+    persistedTarget.adjustBorderState?.visible &&
+    persistedTarget.adjustBorderState?.style === "dashed"
+  ) {
+    applyBorderLayerState(persistedTarget);
+  }
+  const visibleStrokes = (persistedTarget.adjustStrokeLayers || []).filter(
+    (layer) => layer.visible !== false && layer.width > 0
+  );
+  if (visibleStrokes.length > 1 || visibleStrokes.some((layer) => layer.style === "dashed")) {
+    applyStrokeLayerState(persistedTarget);
+  }
+}
+
+function addAdjustOutlineLayer(kind) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (kind === "stroke") {
+    const newLayer = normalizeStrokeLayer({
+      id: createAdjustLayerId("stroke"),
+      enabled: true,
+      visible: true,
+      width: DEFAULT_OUTLINE_WIDTH,
+      style: "solid",
+      dashLength: DEFAULT_OUTLINE_DASH,
+      gapLength: DEFAULT_OUTLINE_GAP,
+      colorHex: DEFAULT_OUTLINE_HEX,
+      colorCss: DEFAULT_OUTLINE_CSS
+    });
+    persistedTarget.adjustStrokeLayers = [newLayer, ...(persistedTarget.adjustStrokeLayers || [])];
+  } else {
+    const current = normalizeOutlineState(persistedTarget.adjustBorderState);
+    persistedTarget.adjustBorderState = {
+      ...current,
+      enabled: true,
+      visible: true,
+      width: current.width > 0 ? current.width : DEFAULT_OUTLINE_WIDTH
+    };
+  }
+  applyOutlineLayerState(persistedTarget, kind);
+  if (kind === "border") {
+    refreshActiveDashedOutlines(persistedTarget);
+  }
+  refreshAdjustPromptText(persistedTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  syncAdjustPopoverFromTarget(persistedTarget, { forceSyncFocused: true });
+  renderSelectionAndHighlights();
+  commitAdjustChanges();
+}
+
+function openAdjustOutlineColorPicker(kind, anchorRect = null, layerIndex = null) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (kind === "stroke") {
+    const index = Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0;
+    if (!persistedTarget.adjustStrokeLayers?.[index]) {
+      return;
+    }
+    openFillPopover(anchorRect, { source: "stroke", overlayIndex: index });
+    return;
+  }
+  const current = normalizeOutlineState(persistedTarget.adjustBorderState);
+  if (!current.enabled) {
+    const element = getAdjustTargetElement(state.adjustTarget);
+    if (element instanceof Element && !state.adjustStyleBaseline) {
+      state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+    }
+    persistedTarget.adjustBorderState = {
+      ...current,
+      enabled: true,
+      visible: true,
+      width: current.width > 0 ? current.width : DEFAULT_OUTLINE_WIDTH
+    };
+    applyOutlineLayerState(persistedTarget, "border");
+    refreshAdjustPromptText(persistedTarget);
+    syncAdjustPopoverFromTarget(persistedTarget);
+    renderSelectionAndHighlights();
+  }
+  openFillPopover(anchorRect, { source: "border" });
+}
+
+function toggleAdjustOutlineVisibility(kind, layerIndex = null) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (kind === "stroke") {
+    const index = Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0;
+    const layers = [...(persistedTarget.adjustStrokeLayers || [])];
+    if (!layers[index]) {
+      return;
+    }
+    layers[index] = {
+      ...layers[index],
+      visible: layers[index].visible === false
+    };
+    persistedTarget.adjustStrokeLayers = layers;
+  } else {
+    const current = normalizeOutlineState(persistedTarget.adjustBorderState);
+    if (!current.enabled) {
+      return;
+    }
+    persistedTarget.adjustBorderState = {
+      ...current,
+      visible: !current.visible
+    };
+  }
+  applyOutlineLayerState(persistedTarget, kind);
+  if (kind === "border") {
+    refreshActiveDashedOutlines(persistedTarget);
+  }
+  refreshAdjustPromptText(persistedTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  syncAdjustPopoverFromTarget(persistedTarget);
+  renderSelectionAndHighlights();
+  commitAdjustChanges();
+}
+
+function clearAdjustOutlineLayer(kind, layerIndex = null) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (kind === "stroke") {
+    const index = Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0;
+    if (!persistedTarget.adjustStrokeLayers?.[index]) {
+      return;
+    }
+    persistedTarget.adjustStrokeLayers = (persistedTarget.adjustStrokeLayers || []).filter((_, i) => i !== index);
+    if (state.fillPopover?.dataset.open === "true" && state.fillPopoverSource === "stroke") {
+      closeFillPopover();
+    }
+  } else {
+    const current = normalizeOutlineState(persistedTarget.adjustBorderState);
+    persistedTarget.adjustBorderState = {
+      ...current,
+      enabled: false,
+      visible: false
+    };
+    if (state.fillPopover?.dataset.open === "true" && state.fillPopoverSource === "border") {
+      closeFillPopover();
+    }
+  }
+  applyOutlineLayerState(persistedTarget, kind);
+  if (kind === "border") {
+    refreshActiveDashedOutlines(persistedTarget);
+  }
+  refreshAdjustPromptText(persistedTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  syncAdjustPopoverFromTarget(persistedTarget, { forceSyncFocused: true });
+  renderSelectionAndHighlights();
+  commitAdjustChanges();
+}
+
+function updateAdjustOutlineConfig(kind, patch = {}, { commit = false, sync = true, forceSyncFocused = false, layerIndex = null } = {}) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  if (kind === "stroke") {
+    const index = Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0;
+    const layers = [...(persistedTarget.adjustStrokeLayers || [])];
+    if (!layers[index]) {
+      return;
+    }
+    layers[index] = normalizeStrokeLayer({
+      ...layers[index],
+      ...patch,
+      id: layers[index].id,
+      visible: patch.visible === undefined ? true : patch.visible
+    });
+    persistedTarget.adjustStrokeLayers = layers;
+  } else {
+    const current = normalizeOutlineState(persistedTarget.adjustBorderState);
+    persistedTarget.adjustBorderState = normalizeOutlineState({
+      ...current,
+      ...patch,
+      enabled: true,
+      visible: patch.visible === undefined ? true : patch.visible
+    });
+  }
+  applyOutlineLayerState(persistedTarget, kind);
+  if (kind === "border") {
+    refreshActiveDashedOutlines(persistedTarget);
+  }
+  refreshAdjustPromptText(persistedTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  if (sync) {
+    syncAdjustPopoverFromTarget(persistedTarget, { forceSyncFocused });
+  }
+  if (sync || commit) {
+    renderSelectionAndHighlights();
+  }
+  if (commit) {
+    commitAdjustChanges();
+  } else if (typeof syncHistoryButtons === "function") {
+    syncHistoryButtons();
+  }
+}
+
+function updateAdjustOutlineColorValue(kind, { hex = null, alpha = null, commit = false, sync = true, layerIndex = null } = {}) {
+  if (!state.adjustTarget || isTextAdjustTarget(state.adjustTarget) || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+  const current =
+    kind === "stroke"
+      ? persistedTarget.adjustStrokeLayers?.[Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0]
+      : normalizeOutlineState(persistedTarget.adjustBorderState);
+  if (!current) {
+    return;
+  }
+  const parsedCurrent = parseAdjustColor(current.colorCss || current.colorHex || DEFAULT_OUTLINE_CSS);
+  const nextHex = hex ? normalizeHexColor(hex) || parsedCurrent?.hex || DEFAULT_OUTLINE_HEX : parsedCurrent?.hex || DEFAULT_OUTLINE_HEX;
+  const nextAlpha =
+    alpha == null
+      ? parsedCurrent?.alpha ?? DEFAULT_OUTLINE_ALPHA
+      : clampNumber(alpha, 0, 100, 100) / 100;
+  const nextCss = buildAdjustColorCss(nextHex, nextAlpha);
+  updateAdjustOutlineConfig(
+    kind,
+    {
+      colorHex: nextHex,
+      colorCss: nextCss,
+      visible: true
+    },
+    { commit, sync, layerIndex }
+  );
+  if (
+    state.fillPopover?.dataset.open === "true" &&
+    state.fillPopoverSource === kind &&
+    (kind !== "stroke" || state.fillPopoverOverlayIndex === (Number.isInteger(layerIndex) && layerIndex >= 0 ? layerIndex : 0))
+  ) {
+    syncFillPopoverFromTarget(persistedTarget);
+  }
+}
+
+function buildAdjustStrokeItemMarkup(layer, index) {
+  const isDashed = layer.style === "dashed";
+  const isVisible = layer.visible !== false;
+  return `
+    <div class="chat-context-picker-adjust-outline-panel chat-context-picker-adjust-stroke-item" data-adjust-outline-panel="stroke" data-stroke-index="${index}" data-visible="${isVisible ? "true" : "false"}">
+      <div class="chat-context-picker-adjust-style-row chat-context-picker-adjust-fill-row" data-adjust-row="stroke" data-stroke-index="${index}" data-visible="${isVisible ? "true" : "false"}">
+        <span class="chat-context-picker-adjust-fill-prefix">
+          <button class="chat-context-picker-adjust-swatch-button" type="button" data-action="open-outline-color-picker" data-outline-kind="stroke" data-stroke-index="${index}" aria-label="选择描边颜色" title="选择描边颜色">
+            <span class="chat-context-picker-adjust-swatch" data-adjust-outline-swatch="stroke" data-stroke-index="${index}"></span>
+            <input class="chat-context-picker-adjust-native-color" type="color" data-adjust-outline-color="stroke" data-stroke-index="${index}" />
+          </button>
+        </span>
+        <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+        <input class="chat-context-picker-adjust-style-input" type="text" data-adjust-outline-text="stroke" data-stroke-index="${index}" spellcheck="false" aria-label="描边颜色" />
+        <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+        <label class="chat-context-picker-adjust-style-alpha-field">
+          <input class="chat-context-picker-adjust-style-alpha-input" type="text" inputmode="decimal" min="0" max="100" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-alpha="stroke" data-stroke-index="${index}" aria-label="描边不透明度" />
+          <span class="chat-context-picker-adjust-style-alpha-label">%</span>
+        </label>
+        <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+        <button class="chat-context-picker-adjust-row-action" type="button" data-action="toggle-outline-visibility" data-outline-kind="stroke" data-stroke-index="${index}" aria-label="显示或隐藏描边" title="显示或隐藏描边">
+          <span class="chat-context-picker-adjust-row-action-icon">${getVisibilityIconMarkup(isVisible)}</span>
+        </button>
+        <button class="chat-context-picker-adjust-row-action" type="button" data-action="clear-outline" data-outline-kind="stroke" data-stroke-index="${index}" aria-label="移除描边" title="移除描边">
+          <span class="chat-context-picker-adjust-row-action-icon">${icon("minus")}</span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-outline-controls">
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-icon" aria-hidden="true">${icon("strokeWidth")}</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-width="stroke" data-stroke-index="${index}" aria-label="描边粗细" title="描边粗细 (px)" />
+        </label>
+        <div class="chat-context-picker-adjust-segmented chat-context-picker-adjust-segmented-two" data-outline-style-group="stroke">
+          <button class="chat-context-picker-adjust-segment" type="button" data-action="set-outline-style" data-outline-kind="stroke" data-stroke-index="${index}" data-outline-style="solid" aria-label="描边实线" title="实线">实线</button>
+          <button class="chat-context-picker-adjust-segment" type="button" data-action="set-outline-style" data-outline-kind="stroke" data-stroke-index="${index}" data-outline-style="dashed" aria-label="描边虚线" title="虚线">虚线</button>
+        </div>
+      </div>
+      <div class="chat-context-picker-adjust-grid chat-context-picker-adjust-grid-tight chat-context-picker-adjust-dash-grid" data-adjust-outline-dash-grid="stroke" data-stroke-index="${index}" ${isDashed ? "" : "hidden"}>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-prefix" aria-hidden="true">长</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="1" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-dash="stroke" data-stroke-index="${index}" aria-label="描边虚线长度" title="虚线长度 (px)" />
+        </label>
+        <label class="chat-context-picker-adjust-input-row">
+          <span class="chat-context-picker-adjust-input-prefix" aria-hidden="true">距</span>
+          <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+          <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="1" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-outline-gap="stroke" data-stroke-index="${index}" aria-label="描边虚线间隔" title="虚线间隔 (px)" />
+        </label>
+      </div>
+    </div>
+  `;
+}
+
+function syncAdjustOutlineControls(target, { forceSyncFocused = false } = {}) {
+  if (!state.adjustControls || !target) {
+    return;
+  }
+  const persistedTarget = ensureAdjustLayerState(target);
+  const isFillPopoverOpen = state.fillPopover?.dataset.open === "true";
+
+  // 1. Sync single-layer box-model Border
+  const borderState = normalizeOutlineState(persistedTarget.adjustBorderState);
+  if (state.adjustControls.borderAddButton) {
+    state.adjustControls.borderAddButton.hidden = borderState.enabled;
+  }
+  if (state.adjustControls.borderPanel) {
+    state.adjustControls.borderPanel.hidden = !borderState.enabled;
+    state.adjustControls.borderPanel.dataset.visible = borderState.enabled && borderState.visible ? "true" : "false";
+  }
+  if (state.adjustControls.borderRow) {
+    state.adjustControls.borderRow.dataset.state =
+      isFillPopoverOpen && state.fillPopoverSource === "border" ? "active" : "default";
+    state.adjustControls.borderRow.dataset.visible = borderState.enabled && borderState.visible ? "true" : "false";
+  }
+  if (state.adjustControls.borderSwatch) {
+    state.adjustControls.borderSwatch.dataset.empty = borderState.enabled ? "false" : "true";
+    state.adjustControls.borderSwatch.style.setProperty("--swatch-color", borderState.enabled ? borderState.colorCss : "transparent");
+    state.adjustControls.borderSwatch.style.borderColor = borderState.enabled
+      ? "transparent"
+      : "var(--chat-context-picker-swatch-border, #ebebeb)";
+  }
+  if (state.adjustControls.borderColorInput) {
+    state.adjustControls.borderColorInput.value = borderState.colorHex || DEFAULT_OUTLINE_HEX;
+  }
+  if (state.adjustControls.borderColorText) {
+    syncAdjustInputValue(state.adjustControls.borderColorText, formatAdjustColorHexValue(borderState.colorCss), {
+      force: forceSyncFocused
+    });
+  }
+  if (state.adjustControls.borderColorAlpha) {
+    syncAdjustInputValue(state.adjustControls.borderColorAlpha, formatAdjustColorAlphaValue(borderState.colorCss, 100), {
+      force: forceSyncFocused
+    });
+  }
+  if (state.adjustControls.borderVisibilityButton) {
+    const iconHost = state.adjustControls.borderVisibilityButton.querySelector(".chat-context-picker-adjust-row-action-icon");
+    if (iconHost) {
+      iconHost.innerHTML = getVisibilityIconMarkup(borderState.visible);
+    }
+    state.adjustControls.borderVisibilityButton.dataset.state = borderState.visible ? "visible" : "hidden";
+  }
+  if (state.adjustControls.borderWidthInput) {
+    syncAdjustInputValue(state.adjustControls.borderWidthInput, String(borderState.width), { force: forceSyncFocused });
+  }
+  (state.adjustControls.borderStyleSegments || []).forEach((segment) => {
+    const isActive = segment.dataset.outlineStyle === borderState.style;
+    segment.dataset.state = isActive ? "active" : "inactive";
+    segment.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+  if (state.adjustControls.borderDashGrid) {
+    state.adjustControls.borderDashGrid.hidden = borderState.style !== "dashed";
+  }
+  if (state.adjustControls.borderDashInput) {
+    syncAdjustInputValue(state.adjustControls.borderDashInput, String(borderState.dashLength), { force: forceSyncFocused });
+  }
+  if (state.adjustControls.borderGapInput) {
+    syncAdjustInputValue(state.adjustControls.borderGapInput, String(borderState.gapLength), { force: forceSyncFocused });
+  }
+
+  // 2. Sync multi-layer Figma-style Stroke stack
+  const strokeLayers = (persistedTarget.adjustStrokeLayers || []).map((layer) => normalizeStrokeLayer(layer));
+  const strokeStack = state.adjustControls.strokeStack;
+  if (state.adjustControls.strokeAddButton) {
+    state.adjustControls.strokeAddButton.hidden = false;
+  }
+  if (!strokeStack) {
+    return;
+  }
+  strokeStack.hidden = strokeLayers.length === 0;
+  const signature = strokeLayers.map((layer) => layer.id).join("|");
+  if (strokeStack.dataset.layerSignature !== signature) {
+    strokeStack.innerHTML = strokeLayers.map((layer, index) => buildAdjustStrokeItemMarkup(layer, index)).join("");
+    strokeStack.dataset.layerSignature = signature;
+  }
+  strokeLayers.forEach((layer, index) => {
+    const item = strokeStack.querySelector(`[data-adjust-outline-panel="stroke"][data-stroke-index="${index}"]`);
+    if (!item) {
+      return;
+    }
+    const isVisible = layer.visible !== false;
+    item.dataset.visible = isVisible ? "true" : "false";
+    const row = item.querySelector(`[data-adjust-row="stroke"]`);
+    if (row) {
+      row.dataset.state =
+        isFillPopoverOpen && state.fillPopoverSource === "stroke" && state.fillPopoverOverlayIndex === index
+          ? "active"
+          : "default";
+      row.dataset.visible = isVisible ? "true" : "false";
+    }
+    const swatch = item.querySelector(`[data-adjust-outline-swatch="stroke"]`);
+    if (swatch) {
+      swatch.dataset.empty = "false";
+      swatch.style.setProperty("--swatch-color", layer.colorCss);
+      swatch.style.borderColor = "transparent";
+    }
+    const colorInput = item.querySelector(`[data-adjust-outline-color="stroke"]`);
+    if (colorInput) {
+      colorInput.value = layer.colorHex || DEFAULT_OUTLINE_HEX;
+    }
+    const colorText = item.querySelector(`[data-adjust-outline-text="stroke"]`);
+    if (colorText) {
+      syncAdjustInputValue(colorText, formatAdjustColorHexValue(layer.colorCss), { force: forceSyncFocused });
+    }
+    const colorAlpha = item.querySelector(`[data-adjust-outline-alpha="stroke"]`);
+    if (colorAlpha) {
+      syncAdjustInputValue(colorAlpha, formatAdjustColorAlphaValue(layer.colorCss, 100), { force: forceSyncFocused });
+    }
+    const visBtn = item.querySelector(`[data-action="toggle-outline-visibility"]`);
+    if (visBtn) {
+      const iconHost = visBtn.querySelector(".chat-context-picker-adjust-row-action-icon");
+      if (iconHost) {
+        iconHost.innerHTML = getVisibilityIconMarkup(isVisible);
+      }
+      visBtn.dataset.state = isVisible ? "visible" : "hidden";
+    }
+    const widthInput = item.querySelector(`[data-adjust-outline-width="stroke"]`);
+    if (widthInput) {
+      syncAdjustInputValue(widthInput, String(layer.width), { force: forceSyncFocused });
+    }
+    item.querySelectorAll(`[data-action="set-outline-style"]`).forEach((segment) => {
+      const isActive = segment.dataset.outlineStyle === layer.style;
+      segment.dataset.state = isActive ? "active" : "inactive";
+      segment.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+    const dashGrid = item.querySelector(`[data-adjust-outline-dash-grid="stroke"]`);
+    if (dashGrid) {
+      dashGrid.hidden = layer.style !== "dashed";
+    }
+    const dashInput = item.querySelector(`[data-adjust-outline-dash="stroke"]`);
+    if (dashInput) {
+      syncAdjustInputValue(dashInput, String(layer.dashLength), { force: forceSyncFocused });
+    }
+    const gapInput = item.querySelector(`[data-adjust-outline-gap="stroke"]`);
+    if (gapInput) {
+      syncAdjustInputValue(gapInput, String(layer.gapLength), { force: forceSyncFocused });
+    }
+  });
 }
 
 function applyShadowLayerState(target) {
@@ -2547,7 +3939,7 @@ function getParentFlexContext(element) {
 }
 
 function getAdjustSizeMode(target, prop) {
-  const element = getAdjustTargetElement(target);
+  const element = getAdjustSizeTargetElement(target);
   if (!(element instanceof Element)) {
     return "fixed";
   }
@@ -2588,6 +3980,10 @@ function getAdjustSizeMode(target, prop) {
     return "hug";
   }
 
+  if (isSvgResourceTarget(target) || element.matches?.("img, video, canvas, picture")) {
+    return "fixed";
+  }
+
   if (!inlineValue || inlineValue === "auto") {
     const parentRect = parentContext.rect;
     const size = prop === "width" ? rect.width : rect.height;
@@ -2605,9 +4001,20 @@ function getAdjustSizeMode(target, prop) {
 
 function getAdjustValues(target) {
   const element = getAdjustTargetElement(target);
+  const sizeElement = getAdjustSizeTargetElement(target) || element;
   const styles = window.getComputedStyle(element);
   const rect = element.getBoundingClientRect();
+  const sizeStyles = sizeElement === element ? styles : window.getComputedStyle(sizeElement);
+  const sizeRect = sizeElement === element ? rect : sizeElement.getBoundingClientRect();
   const isFlex = styles.display === "flex" || styles.display === "inline-flex";
+  const isColumn = styles.flexDirection.startsWith("column");
+  const isWrap = isFlex && (styles.flexWrap === "wrap" || styles.flexWrap === "wrap-reverse");
+  const layoutDirection = isFlex ? (isColumn ? "column" : "row") : "none";
+  const rawGap = parsePixelValue(styles.gap, 0);
+  const columnGap = parsePixelValue(styles.columnGap, rawGap);
+  const rowGap = parsePixelValue(styles.rowGap, rawGap);
+  const mainGap = isWrap ? (isColumn ? rowGap : columnGap) : rawGap;
+  const crossGap = isColumn ? columnGap : rowGap;
   const fillInfo = getAdjustFillInfo(styles, element);
   const shadowLayers = getShadowLayers(styles.boxShadow);
   const fontSize = parsePixelValue(styles.fontSize);
@@ -2617,6 +4024,20 @@ function getAdjustValues(target) {
   const widthMode = getStoredAdjustSizeInputMode(target, "width", widthBaseMode);
   const heightMode = getStoredAdjustSizeInputMode(target, "height", heightBaseMode);
 
+  const paddingTop = parsePixelValue(styles.paddingTop);
+  const paddingRight = parsePixelValue(styles.paddingRight);
+  const paddingBottom = parsePixelValue(styles.paddingBottom);
+  const paddingLeft = parsePixelValue(styles.paddingLeft);
+  const paddingHorizontalUniform = paddingLeft === paddingRight;
+  const paddingVerticalUniform = paddingTop === paddingBottom;
+  const marginTop = parsePixelValue(styles.marginTop);
+  const marginRight = parsePixelValue(styles.marginRight);
+  const marginBottom = parsePixelValue(styles.marginBottom);
+  const marginLeft = parsePixelValue(styles.marginLeft);
+  const marginHorizontalUniform = marginLeft === marginRight;
+  const marginVerticalUniform = marginTop === marginBottom;
+  const borderRadiusCorners = getResolvedBorderRadiusCorners(styles, rect);
+  const borderRadiusUniform = areBorderRadiusCornersUniform(borderRadiusCorners);
   return {
     isTextTarget: isTextAdjustTarget(target),
     textContent: getAdjustTextContent(target),
@@ -2626,25 +4047,42 @@ function getAdjustValues(target) {
     textAlign: normalizeTextAlignValue(styles.textAlign),
     textColor: textColor?.hex || DEFAULT_FILL_HEX,
     textColorCss: textColor?.css || styles.color || DEFAULT_FILL_HEX,
-    layoutDirection: isFlex ? (styles.flexDirection.startsWith("column") ? "column" : "row") : "none",
+    layoutDirection,
+    layoutWrap: isWrap,
     justifyContent: styles.justifyContent || "flex-start",
     alignItems: styles.alignItems || "stretch",
+    alignContent: styles.alignContent || "normal",
     spacingMode: getAdjustGapMode(target),
-    width: Math.round(rect.width),
+    width: getAdjustResolvedSizeValue(sizeElement, sizeStyles, sizeRect, "width", widthMode),
     widthMode,
     widthBaseMode,
-    minWidth: getInlineSizeLimitValue(element, "width", "min"),
-    maxWidth: getInlineSizeLimitValue(element, "width", "max"),
-    height: Math.round(rect.height),
+    minWidth: getInlineSizeLimitValue(sizeElement, "width", "min", target),
+    maxWidth: getInlineSizeLimitValue(sizeElement, "width", "max", target),
+    height: getAdjustResolvedSizeValue(sizeElement, sizeStyles, sizeRect, "height", heightMode),
     heightMode,
     heightBaseMode,
-    minHeight: getInlineSizeLimitValue(element, "height", "min"),
-    maxHeight: getInlineSizeLimitValue(element, "height", "max"),
-    gap: parsePixelValue(styles.gap),
-    paddingTop: parsePixelValue(styles.paddingTop),
-    paddingRight: parsePixelValue(styles.paddingRight),
-    paddingBottom: parsePixelValue(styles.paddingBottom),
-    paddingLeft: parsePixelValue(styles.paddingLeft),
+    minHeight: getInlineSizeLimitValue(sizeElement, "height", "min", target),
+    maxHeight: getInlineSizeLimitValue(sizeElement, "height", "max", target),
+    gap: mainGap,
+    crossGap,
+    rowGap,
+    columnGap,
+    paddingTop,
+    paddingRight,
+    paddingBottom,
+    paddingLeft,
+    paddingHorizontal: paddingHorizontalUniform ? paddingLeft : null,
+    paddingVertical: paddingVerticalUniform ? paddingTop : null,
+    paddingHorizontalUniform,
+    paddingVerticalUniform,
+    marginTop,
+    marginRight,
+    marginBottom,
+    marginLeft,
+    marginHorizontal: marginHorizontalUniform ? marginLeft : null,
+    marginVertical: marginVerticalUniform ? marginTop : null,
+    marginHorizontalUniform,
+    marginVerticalUniform,
     backgroundColor: fillInfo.backgroundColor,
     backgroundColorCss: fillInfo.backgroundColorCss,
     backgroundImage: fillInfo.backgroundImage,
@@ -2652,7 +4090,19 @@ function getAdjustValues(target) {
     fillType: fillInfo.fillType,
     fillLabel: fillInfo.fillLabel,
     svgPaintProp: fillInfo.svgPaintProp || "fill",
-    borderRadius: getResolvedBorderRadius(styles, rect),
+    borderRadius: borderRadiusUniform
+      ? borderRadiusCorners.topLeft
+      : Math.max(
+          borderRadiusCorners.topLeft,
+          borderRadiusCorners.topRight,
+          borderRadiusCorners.bottomRight,
+          borderRadiusCorners.bottomLeft
+        ),
+    borderRadiusUniform,
+    borderTopLeftRadius: borderRadiusCorners.topLeft,
+    borderTopRightRadius: borderRadiusCorners.topRight,
+    borderBottomRightRadius: borderRadiusCorners.bottomRight,
+    borderBottomLeftRadius: borderRadiusCorners.bottomLeft,
     opacity: Math.round(Number.parseFloat(styles.opacity || "1") * 100),
     shadowOuterVisible: shadowLayers.outer,
     shadowInnerVisible: shadowLayers.inner
@@ -2737,7 +4187,9 @@ function normalizeFlexPosition(value, fallback = "flex-start") {
 function getPhysicalAlignment(values) {
   const direction = values?.layoutDirection === "column" ? "column" : "row";
   const justify = normalizeFlexPosition(values?.justifyContent, "flex-start");
-  const align = normalizeFlexPosition(values?.alignItems, "flex-start");
+  const align = values?.layoutWrap
+    ? normalizeFlexPosition(values?.alignContent, normalizeFlexPosition(values?.alignItems, "flex-start"))
+    : normalizeFlexPosition(values?.alignItems, "flex-start");
 
   if (direction === "column") {
     return {
@@ -2784,6 +4236,19 @@ function captureAdjustShadowPromptState(target) {
   };
 }
 
+function captureAdjustOutlinePromptState(target, kind) {
+  const persistedTarget = ensureAdjustLayerState(target);
+  if (!persistedTarget) {
+    return null;
+  }
+  if (kind === "stroke") {
+    return {
+      layers: (persistedTarget.adjustStrokeLayers || []).map((layer) => cloneStrokeLayer(layer))
+    };
+  }
+  return cloneOutlineState(persistedTarget.adjustBorderState);
+}
+
 function setAdjustPromptBaselines(target) {
   const persistedTarget = ensureAdjustLayerState(target);
   if (!persistedTarget) {
@@ -2797,6 +4262,8 @@ function setAdjustPromptBaselines(target) {
     persistedTarget.adjustTextPromptBaseline = getAdjustTextContent(persistedTarget);
   }
   persistedTarget.adjustFillPromptBaseline = captureAdjustFillPromptState(persistedTarget);
+  persistedTarget.adjustBorderPromptBaseline = captureAdjustOutlinePromptState(persistedTarget, "border");
+  persistedTarget.adjustStrokePromptBaseline = captureAdjustOutlinePromptState(persistedTarget, "stroke");
   persistedTarget.adjustShadowPromptBaseline = captureAdjustShadowPromptState(persistedTarget);
 }
 
@@ -2852,11 +4319,120 @@ function describeAdjustBaseFill(fillState) {
     return "线性渐变";
   }
 
+  if (fillState.fillType === "image" && fillState.backgroundImage) {
+    const imageUrl = extractFirstBackgroundImageUrl(fillState.backgroundImage);
+    return imageUrl ? `图片（${imageUrl}）` : "图片";
+  }
+
   return formatAdjustColorValue(fillState.backgroundColor || fillState.backgroundHex || DEFAULT_BASE_FILL_CSS);
 }
 
 function describeAdjustFillOverlayLayer(layer) {
   return formatAdjustColorValue(layer?.colorCss || layer?.colorHex || DEFAULT_FILL_CSS);
+}
+
+function describeAdjustOutlineState(outlineState, kind) {
+  const stateObj = normalizeOutlineState(outlineState);
+  const typeLabel =
+    kind === "stroke"
+      ? "不占位描边（stroke，类似伪元素/内描边，不影响盒模型占位）"
+      : "盒模型边框（border，会占位）";
+  const styleLabel =
+    stateObj.style === "dashed"
+      ? `虚线（dashed，虚线长 ${stateObj.dashLength}px，间隔 ${stateObj.gapLength}px）`
+      : "实线（solid）";
+  return `${typeLabel}，粗细 ${stateObj.width}px，${styleLabel}，颜色 ${formatAdjustColorValue(stateObj.colorCss)}`;
+}
+
+function buildAdjustOutlineOperationLogs(target, kind) {
+  const persistedTarget = ensureAdjustLayerState(target);
+  const baselineKey = kind === "stroke" ? "adjustStrokePromptBaseline" : "adjustBorderPromptBaseline";
+  const baseline = persistedTarget?.[baselineKey] || captureAdjustOutlinePromptState(target, kind);
+  if (!persistedTarget || !baseline) {
+    return [];
+  }
+
+  if (kind === "stroke") {
+    const operations = [];
+    const current = captureAdjustOutlinePromptState(persistedTarget, "stroke");
+    const baselineLayers = baseline.layers || [];
+    const currentLayers = current.layers || [];
+    const baselineById = new Map(baselineLayers.map((layer, index) => [layer.id, { layer, index }]));
+    const currentById = new Map(currentLayers.map((layer, index) => [layer.id, { layer, index }]));
+
+    baselineLayers.forEach((layer, index) => {
+      if (!currentById.has(layer.id)) {
+        operations.push(`删除第 ${index + 1} 个描边层`);
+      }
+    });
+
+    currentLayers.forEach((layer, index) => {
+      if (!baselineById.has(layer.id)) {
+        operations.push(`新增第 ${index + 1} 个描边层：${describeAdjustOutlineState(layer, "stroke")}`);
+        if (layer.visible === false) {
+          operations.push(`隐藏第 ${index + 1} 个描边层`);
+        }
+        return;
+      }
+
+      const baselineEntry = baselineById.get(layer.id)?.layer;
+      if (!baselineEntry) {
+        return;
+      }
+
+      if ((baselineEntry.visible !== false) !== (layer.visible !== false)) {
+        operations.push(`${layer.visible !== false ? "显示" : "隐藏"}第 ${index + 1} 个描边层`);
+      }
+
+      const configChanged =
+        baselineEntry.width !== layer.width ||
+        baselineEntry.style !== layer.style ||
+        (layer.style === "dashed" &&
+          (baselineEntry.dashLength !== layer.dashLength || baselineEntry.gapLength !== layer.gapLength)) ||
+        baselineEntry.colorCss !== layer.colorCss ||
+        baselineEntry.colorHex !== layer.colorHex;
+      if (configChanged) {
+        operations.push(`将第 ${index + 1} 个描边层改为 ${describeAdjustOutlineState(layer, "stroke")}`);
+      }
+    });
+
+    return operations;
+  }
+
+  const label = "边框";
+  const current = captureAdjustOutlinePromptState(persistedTarget, "border");
+  const operations = [];
+
+  if (!baseline.enabled && current.enabled) {
+    operations.push(`新增${label}：${describeAdjustOutlineState(current, "border")}`);
+    if (!current.visible) {
+      operations.push(`隐藏${label}`);
+    }
+    return operations;
+  }
+
+  if (baseline.enabled && !current.enabled) {
+    operations.push(`删除${label}`);
+    return operations;
+  }
+
+  if (baseline.enabled && current.enabled) {
+    if (baseline.visible !== current.visible) {
+      operations.push(`${current.visible ? "显示" : "隐藏"}${label}`);
+    }
+    const configChanged =
+      baseline.width !== current.width ||
+      baseline.style !== current.style ||
+      (current.style === "dashed" &&
+        (baseline.dashLength !== current.dashLength || baseline.gapLength !== current.gapLength)) ||
+      baseline.colorCss !== current.colorCss ||
+      baseline.colorHex !== current.colorHex;
+    if (configChanged) {
+      operations.push(`将${label}改为 ${describeAdjustOutlineState(current, "border")}`);
+    }
+  }
+
+  return operations;
 }
 
 function describeAdjustShadowLayer(layer) {
@@ -2887,7 +4463,7 @@ function buildAdjustFillOperationLogs(target) {
 
     const baseChanged =
       baseline.fillType !== current.fillType ||
-      (current.fillType === "gradient"
+      (current.fillType === "gradient" || current.fillType === "image"
         ? (baseline.backgroundImage || "") !== (current.backgroundImage || "")
         : (baseline.backgroundColor || "") !== (current.backgroundColor || ""));
     if (baseChanged) {
@@ -2981,7 +4557,15 @@ function getAdjustPromptText(target) {
   const isTextTarget = isTextAdjustTarget(target);
   const physicalAlignment = getPhysicalAlignment(values);
   const directionLabel =
-    values.layoutDirection === "row" ? "横向" : values.layoutDirection === "column" ? "纵向" : "关闭";
+    values.layoutDirection === "row"
+      ? values.layoutWrap
+        ? "横向（自动换行，flex-wrap: wrap）"
+        : "横向"
+      : values.layoutDirection === "column"
+        ? values.layoutWrap
+          ? "纵向（自动换行，flex-wrap: wrap）"
+          : "纵向"
+        : "关闭";
   const horizontalLabel =
     {
       left: "左",
@@ -2995,13 +4579,20 @@ function getAdjustPromptText(target) {
       bottom: "下"
     }[physicalAlignment.vertical] || physicalAlignment.vertical;
   const persistedTarget = ensureAdjustLayerState(target, values);
-  const spacingLabel =
+  const mainSpacingLabel =
     values.spacingMode === "auto"
       ? "Auto（space between）"
       : values.spacingMode === "special"
         ? "Special（space around）"
         : `${values.gap}px`;
+  const spacingLabel = values.layoutWrap
+    ? values.layoutDirection === "column"
+      ? `行间距 ${mainSpacingLabel} / 列间距 ${values.crossGap}px`
+      : `列间距 ${mainSpacingLabel} / 行间距 ${values.crossGap}px`
+    : mainSpacingLabel;
   const fillOperations = buildAdjustFillOperationLogs(persistedTarget);
+  const borderOperations = isTextTarget || isResourceTarget ? [] : buildAdjustOutlineOperationLogs(persistedTarget, "border");
+  const strokeOperations = isTextTarget || isResourceTarget ? [] : buildAdjustOutlineOperationLogs(persistedTarget, "stroke");
   const shadowOperations = buildAdjustShadowOperationLogs(persistedTarget);
   const sizeConstraintText = getAdjustSizeConstraintText(values);
   const textAlignLabel =
@@ -3019,21 +4610,35 @@ function getAdjustPromptText(target) {
     }
     lines.push(
       `文字：文案「${formatAdjustTextPreview(values.textContent)}」，字号 ${values.fontSize}px，字重 ${values.fontWeight}，行高 ${values.lineHeight}px，${textAlignLabel}，文字颜色 ${formatAdjustColorValue(values.textColorCss || values.textColor)}。`,
-      `布局：尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px。`
+      `布局：尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
     );
-  } else if (!isResourceTarget) {
+  } else if (isResourceTarget) {
+    lines.push(`尺寸：${values.width}px × ${values.height}px${sizeConstraintText}。`);
+  } else {
     lines.push(
-      `布局：${directionLabel}，尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，对齐 ${verticalLabel}${horizontalLabel}，间距 ${spacingLabel}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px。`
+      `布局：${directionLabel}，尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，对齐 ${verticalLabel}${horizontalLabel}，间距 ${spacingLabel}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
     );
   }
   if (isTextTarget || isResourceTarget) {
     lines.push(`外观：不透明度 ${values.opacity}%。`);
-  } else {
+  } else if (values.borderRadiusUniform) {
     lines.push(`外观：不透明度 ${values.opacity}% ，圆角 ${values.borderRadius}px。`);
+  } else {
+    lines.push(
+      `外观：不透明度 ${values.opacity}% ，圆角 左上${values.borderTopLeftRadius}px 右上${values.borderTopRightRadius}px 右下${values.borderBottomRightRadius}px 左下${values.borderBottomLeftRadius}px。`
+    );
   }
 
   if (fillOperations.length) {
     lines.push(`颜色图层操作：${fillOperations.join("；")}。`);
+  }
+
+  if (borderOperations.length) {
+    lines.push(`边框操作：${borderOperations.join("；")}。`);
+  }
+
+  if (strokeOperations.length) {
+    lines.push(`描边操作：${strokeOperations.join("；")}。`);
   }
 
   if (shadowOperations.length) {
@@ -3228,6 +4833,21 @@ function getActiveFillConfig(target = state.adjustTarget) {
     );
   }
 
+  if (state.fillPopoverSource === "border" || state.fillPopoverSource === "stroke") {
+    const persistedTarget = ensureAdjustLayerState(target);
+    if (!persistedTarget) {
+      return null;
+    }
+    const outlineState =
+      state.fillPopoverSource === "stroke"
+        ? persistedTarget.adjustStrokeLayers?.[state.fillPopoverOverlayIndex ?? 0] || getDefaultOutlineState()
+        : normalizeOutlineState(persistedTarget.adjustBorderState);
+    return (
+      parseAdjustColor(outlineState.colorCss || outlineState.colorHex || DEFAULT_OUTLINE_CSS) ||
+      parseAdjustColor(DEFAULT_OUTLINE_CSS)
+    );
+  }
+
   const persistedTarget = ensureAdjustLayerState(target);
   if (!persistedTarget) {
     return null;
@@ -3269,6 +4889,106 @@ function getActiveFillPopoverColor() {
   return cloneHsvaColor(state.fillPopoverSolidColor || colorStringToHsva(DEFAULT_FILL_CSS) || { h: 0, s: 0, v: 0, a: 1 });
 }
 
+function getActiveFillPopoverImageSource(target = state.adjustTarget) {
+  const persistedTarget = target ? ensureAdjustLayerState(target) : null;
+  if (!persistedTarget) {
+    return "";
+  }
+
+  if (hasCssBackgroundImageUrl(persistedTarget.adjustStoredBackgroundImage)) {
+    persistedTarget.adjustStoredImageFill = persistedTarget.adjustStoredBackgroundImage;
+    return persistedTarget.adjustStoredBackgroundImage;
+  }
+
+  return hasCssBackgroundImageUrl(persistedTarget.adjustStoredImageFill)
+    ? persistedTarget.adjustStoredImageFill
+    : "";
+}
+
+function getFillImageFilename(imageUrl, contentType = "") {
+  const mimeExtMap = {
+    "image/webp": "webp",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/svg+xml": "svg",
+    "image/avif": "avif",
+    "image/gif": "gif"
+  };
+  const fallbackExt = mimeExtMap[String(contentType || "").toLowerCase().split(";")[0].trim()] || "png";
+
+  if (!imageUrl || /^data:/i.test(imageUrl)) {
+    const dataMime = String(imageUrl || "").match(/^data:(image\/[^;,]+)/i)?.[1] || "";
+    const ext = mimeExtMap[dataMime.toLowerCase()] || fallbackExt;
+    return `background-image.${ext}`;
+  }
+
+  try {
+    const parsed = new URL(imageUrl, window.location?.href || "https://localhost");
+    const lastSegment = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
+    const extMatch = lastSegment.match(/\.([a-z0-9]{2,5})$/i);
+    if (extMatch) {
+      const base = sanitizeResourceFilename(lastSegment.slice(0, -extMatch[0].length));
+      return `${base}.${extMatch[1].toLowerCase()}`;
+    }
+    if (lastSegment) {
+      return `${sanitizeResourceFilename(lastSegment)}.${fallbackExt}`;
+    }
+  } catch {
+    // Fallback to default name when URL parsing fails.
+  }
+
+  return `background-image.${fallbackExt}`;
+}
+
+function triggerLocalFileDownload(href, filename, { newTab = false } = {}) {
+  const link = document.createElement("a");
+  link.href = href;
+  if (newTab) {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  } else {
+    link.download = filename;
+  }
+  link.dataset.chatContextPickerUi = "true";
+  document.documentElement.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+async function exportFillPopoverImage() {
+  const imageSource = getActiveFillPopoverImageSource(state.adjustTarget);
+  const imageUrl = extractFirstBackgroundImageUrl(imageSource);
+  if (!imageUrl) {
+    showToast("当前没有可导出的背景图片");
+    return false;
+  }
+
+  if (/^(data|blob):/i.test(imageUrl)) {
+    triggerLocalFileDownload(imageUrl, getFillImageFilename(imageUrl));
+    showToast("已导出图片");
+    return true;
+  }
+
+  try {
+    const response = await fetch(imageUrl);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const filename = getFillImageFilename(imageUrl, blob.type);
+    const objectUrl = URL.createObjectURL(blob);
+    triggerLocalFileDownload(objectUrl, filename);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    showToast("已导出图片");
+    return true;
+  } catch {
+    triggerLocalFileDownload(imageUrl, getFillImageFilename(imageUrl), { newTab: true });
+    showToast("跨域图片已在新标签页打开，可右键保存");
+    return true;
+  }
+}
+
 function renderFillPopoverControls() {
   if (!state.fillPopover || !state.fillControls) {
     return;
@@ -3276,10 +4996,19 @@ function renderFillPopoverControls() {
 
   const isShadowSource = state.fillPopoverSource === "shadow";
   const isTextSource = state.fillPopoverSource === "text";
+  const isOutlineSource = state.fillPopoverSource === "border" || state.fillPopoverSource === "stroke";
   const isOverlay = state.fillPopoverOverlayIndex !== null;
   const isResourceTarget = isSvgResourceTarget(state.adjustTarget);
-  const supportsGradient = !isShadowSource && !isTextSource && !isOverlay && !isResourceTarget;
-  const mode = supportsGradient && state.fillPopoverMode === "gradient" ? "gradient" : "solid";
+  const supportsGradient = !isShadowSource && !isTextSource && !isOutlineSource && !isOverlay && !isResourceTarget;
+  const imageSource = supportsGradient ? getActiveFillPopoverImageSource(state.adjustTarget) : "";
+  const supportsImage = Boolean(imageSource);
+  const mode =
+    supportsImage && state.fillPopoverMode === "image"
+      ? "image"
+      : supportsGradient && state.fillPopoverMode === "gradient"
+        ? "gradient"
+        : "solid";
+  const isImageMode = mode === "image";
   const solidColor = cloneHsvaColor(
     state.fillPopoverSolidColor || colorStringToHsva(DEFAULT_FILL_CSS) || { h: 0, s: 0, v: 0, a: 1 }
   );
@@ -3292,17 +5021,66 @@ function renderFillPopoverControls() {
   const svThumbPosition = getFillSvThumbPosition(activeColor, state.fillPopoverFormat);
   state.fillPopoverGradientStops = gradientStops;
   state.fillPopoverGradientActiveStop = activeStopIndex;
+  if (state.fillControls.segmented) {
+    state.fillControls.segmented.dataset.hasImage = supportsImage ? "true" : "false";
+  }
   state.fillControls.modeSolid.dataset.state = mode === "solid" ? "active" : "inactive";
   state.fillControls.modeGradient.dataset.state = mode === "gradient" ? "active" : "inactive";
   state.fillControls.modeGradient.disabled = !supportsGradient;
   state.fillControls.modeGradient.hidden = !supportsGradient;
   state.fillControls.modeGradient.setAttribute("aria-disabled", supportsGradient ? "false" : "true");
+  if (state.fillControls.modeImage) {
+    state.fillControls.modeImage.dataset.state = isImageMode ? "active" : "inactive";
+    state.fillControls.modeImage.disabled = !supportsImage;
+    state.fillControls.modeImage.hidden = !supportsImage;
+    state.fillControls.modeImage.setAttribute("aria-disabled", supportsImage ? "false" : "true");
+  }
   if (state.fillControls.modeSolid) {
     state.fillControls.modeSolid.hidden = !supportsGradient;
   }
   if (state.fillControls.modeSolid?.parentElement) {
     state.fillControls.modeSolid.parentElement.hidden = !supportsGradient;
     state.fillControls.modeSolid.parentElement.style.display = supportsGradient ? "" : "none";
+  }
+
+  if (state.fillControls.imagePanel) {
+    state.fillControls.imagePanel.hidden = !isImageMode;
+    state.fillControls.imagePanel.style.display = isImageMode ? "flex" : "none";
+  }
+  if (isImageMode) {
+    const imageUrl = extractFirstBackgroundImageUrl(imageSource);
+    const filename = getFillImageFilename(imageUrl);
+    if (state.fillControls.imagePreview && state.fillControls.imagePreview.getAttribute("src") !== imageUrl) {
+      state.fillControls.imagePreview.src = imageUrl;
+      if (state.fillControls.imageDimensions) {
+        state.fillControls.imageDimensions.textContent = "";
+      }
+    }
+    if (
+      state.fillControls.imagePreview?.complete &&
+      state.fillControls.imagePreview.naturalWidth > 0 &&
+      state.fillControls.imageDimensions
+    ) {
+      state.fillControls.imageDimensions.textContent =
+        `${state.fillControls.imagePreview.naturalWidth} × ${state.fillControls.imagePreview.naturalHeight}`;
+    }
+    if (state.fillControls.imageName) {
+      state.fillControls.imageName.textContent = filename;
+      state.fillControls.imageName.title = imageUrl;
+    }
+  }
+
+  if (state.fillControls.svPanel) {
+    state.fillControls.svPanel.hidden = isImageMode;
+    state.fillControls.svPanel.style.display = isImageMode ? "none" : "";
+  }
+  if (state.fillControls.sliderGroup) {
+    state.fillControls.sliderGroup.hidden = isImageMode;
+    state.fillControls.sliderGroup.style.display = isImageMode ? "none" : "";
+  }
+  if (state.fillControls.formatRow) {
+    state.fillControls.formatRow.hidden = isImageMode;
+    state.fillControls.formatRow.style.display = isImageMode ? "none" : "";
   }
 
   if (state.fillControls.gradientControls) {
@@ -3533,6 +5311,24 @@ function syncFillPopoverFromTarget(target = state.adjustTarget) {
     return;
   }
 
+  if (state.fillPopoverSource === "border" || state.fillPopoverSource === "stroke") {
+    const fallbackColor = colorStringToHsva(DEFAULT_OUTLINE_CSS) || { h: 0, s: 0, v: 0, a: 1 };
+    const activeConfig = getActiveFillConfig(target);
+    const solidColor =
+      colorStringToHsva(activeConfig?.css || activeConfig?.hex || DEFAULT_OUTLINE_CSS, fallbackColor) ||
+      cloneHsvaColor(fallbackColor);
+
+    state.fillPopoverMode = "solid";
+    state.fillPopoverSolidColor = cloneHsvaColor(solidColor);
+    state.fillPopoverGradientStops = ensureGradientStops(null, solidColor);
+    state.fillPopoverGradientAngle = 0;
+    state.fillPopoverGradientActiveStop = 0;
+    state.fillPopoverFormat = ["hex", "rgb", "hsl"].includes(state.fillPopoverFormat) ? state.fillPopoverFormat : "hex";
+    state.fillPopoverFormatMenuOpen = false;
+    renderFillPopoverControls();
+    return;
+  }
+
   const persistedTarget = ensureAdjustLayerState(target);
   if (!persistedTarget) {
     return;
@@ -3543,11 +5339,24 @@ function syncFillPopoverFromTarget(target = state.adjustTarget) {
   const solidColor = colorStringToHsva(activeConfig?.css || activeConfig?.hex || DEFAULT_FILL_CSS, fallbackColor) || cloneHsvaColor(fallbackColor);
   const isOverlay = state.fillPopoverOverlayIndex !== null;
   const isResourceTarget = isSvgResourceTarget(persistedTarget);
+  const isImageFill =
+    !isOverlay &&
+    !isResourceTarget &&
+    persistedTarget.adjustFillType === "image" &&
+    hasCssBackgroundImageUrl(persistedTarget.adjustStoredBackgroundImage);
+  if (isImageFill) {
+    persistedTarget.adjustStoredImageFill = persistedTarget.adjustStoredBackgroundImage;
+    state.fillPopoverImageSource = persistedTarget.adjustStoredBackgroundImage;
+  } else {
+    state.fillPopoverImageSource = persistedTarget.adjustStoredImageFill || "";
+  }
   const nextMode = isOverlay || isResourceTarget
     ? "solid"
-    : persistedTarget.adjustFillType === "gradient" && persistedTarget.adjustStoredBackgroundImage
-      ? "gradient"
-      : "solid";
+    : isImageFill
+      ? "image"
+      : persistedTarget.adjustFillType === "gradient" && persistedTarget.adjustStoredBackgroundImage
+        ? "gradient"
+        : "solid";
 
   state.fillPopoverMode = nextMode;
   state.fillPopoverSolidColor = cloneHsvaColor(solidColor);
@@ -3606,6 +5415,34 @@ function applyFillPopoverState({ commit = false, sync = true } = {}) {
     return;
   }
 
+  if (state.fillPopoverSource === "border" || state.fillPopoverSource === "stroke") {
+    const kind = state.fillPopoverSource;
+    const layerIndex = kind === "stroke" ? state.fillPopoverOverlayIndex ?? 0 : null;
+    const color = cloneHsvaColor(
+      state.fillPopoverSolidColor || colorStringToHsva(DEFAULT_OUTLINE_CSS) || { h: 0, s: 0, v: 0, a: 1 }
+    );
+    updateAdjustOutlineConfig(
+      kind,
+      {
+        colorHex: hsvaToHex(color),
+        colorCss: hsvaToCss(color),
+        visible: true
+      },
+      { commit: false, sync: false, layerIndex }
+    );
+    if (sync) {
+      syncFillPopoverFromTarget(state.adjustTarget);
+      syncAdjustPopoverFromTarget(state.adjustTarget);
+    }
+    if (!sync && state.fillPopover?.dataset.open === "true") {
+      renderFillPopoverControls();
+    }
+    if (commit) {
+      commitAdjustChanges();
+    }
+    return;
+  }
+
   const overlayIndex = state.fillPopoverOverlayIndex;
   if (overlayIndex !== null) {
     const overlayLayers = [...(persistedTarget.adjustFillOverlayLayers || [])];
@@ -3622,6 +5459,15 @@ function applyFillPopoverState({ commit = false, sync = true } = {}) {
       colorCss: hsvaToCss(color)
     };
     persistedTarget.adjustFillOverlayLayers = overlayLayers;
+  } else if (state.fillPopoverMode === "image") {
+    const imageSource = getActiveFillPopoverImageSource(persistedTarget);
+    if (imageSource) {
+      persistedTarget.adjustFillEnabled = true;
+      persistedTarget.adjustFillVisible = true;
+      persistedTarget.adjustFillType = "image";
+      persistedTarget.adjustStoredBackgroundImage = imageSource;
+      state.fillPopoverImageSource = imageSource;
+    }
   } else if (state.fillPopoverMode === "gradient") {
     const gradientStops = ensureGradientStops(state.fillPopoverGradientStops, state.fillPopoverSolidColor);
     const startColor = gradientStops[0];
@@ -3687,14 +5533,17 @@ function setFillPopoverMode(mode, { commit = false, sync = true } = {}) {
     return;
   }
 
-  const nextMode = mode === "gradient" ? "gradient" : "solid";
+  const imageSource = getActiveFillPopoverImageSource(state.adjustTarget);
+  const nextMode = mode === "image" && imageSource ? "image" : mode === "gradient" ? "gradient" : "solid";
   if (nextMode === state.fillPopoverMode) {
     return;
   }
 
   const baseColor = cloneHsvaColor(state.fillPopoverSolidColor || getActiveFillPopoverColor());
   state.fillPopoverMode = nextMode;
-  if (nextMode === "gradient") {
+  if (nextMode === "image") {
+    state.fillPopoverImageSource = imageSource;
+  } else if (nextMode === "gradient") {
     state.fillPopoverGradientStops = ensureGradientStops(
       [
         { ...cloneHsvaColor(baseColor), position: 0 },
@@ -3993,10 +5842,13 @@ function syncAdjustResourceMode(target) {
     state.adjustControls.textDivider.hidden = !isTextTarget || isResourceTarget;
   }
   if (state.adjustControls.layoutSection) {
-    state.adjustControls.layoutSection.hidden = isResourceTarget;
+    state.adjustControls.layoutSection.hidden = false;
+  }
+  if (state.adjustControls.layoutTitle) {
+    state.adjustControls.layoutTitle.textContent = isResourceTarget ? "尺寸" : "布局";
   }
   if (state.adjustControls.layoutDivider) {
-    state.adjustControls.layoutDivider.hidden = isResourceTarget || isTextTarget;
+    state.adjustControls.layoutDivider.hidden = false;
   }
   if (state.adjustControls.layoutDirectionGroup) {
     state.adjustControls.layoutDirectionGroup.hidden = isResourceTarget || isTextTarget;
@@ -4006,13 +5858,34 @@ function syncAdjustResourceMode(target) {
   }
   if (state.adjustControls.paddingSection) {
     state.adjustControls.paddingSection.hidden = isResourceTarget;
-    state.adjustControls.paddingSection.dataset.adjustEmbedded = isTextTarget ? "layout" : "false";
+    state.adjustControls.paddingSection.dataset.adjustEmbedded = "false";
   }
   if (state.adjustControls.paddingTitle) {
-    state.adjustControls.paddingTitle.hidden = isTextTarget;
+    state.adjustControls.paddingTitle.hidden = false;
+  }
+  if (state.adjustControls.paddingSidesToggle) {
+    state.adjustControls.paddingSidesToggle.hidden = isResourceTarget;
+  }
+  if (state.adjustControls.paddingSidesGrid) {
+    state.adjustControls.paddingSidesGrid.hidden = isResourceTarget || !state.adjustPaddingExpanded;
   }
   if (state.adjustControls.paddingDivider) {
     state.adjustControls.paddingDivider.hidden = isResourceTarget;
+  }
+  if (state.adjustControls.marginSection) {
+    state.adjustControls.marginSection.hidden = isResourceTarget;
+  }
+  if (state.adjustControls.marginTitle) {
+    state.adjustControls.marginTitle.hidden = false;
+  }
+  if (state.adjustControls.marginSidesToggle) {
+    state.adjustControls.marginSidesToggle.hidden = isResourceTarget;
+  }
+  if (state.adjustControls.marginSidesGrid) {
+    state.adjustControls.marginSidesGrid.hidden = isResourceTarget || !state.adjustMarginExpanded;
+  }
+  if (state.adjustControls.marginDivider) {
+    state.adjustControls.marginDivider.hidden = isResourceTarget;
   }
   if (state.adjustControls.opacityRow) {
     state.adjustControls.opacityRow.dataset.adjustFull = isResourceTarget || isTextTarget ? "true" : "false";
@@ -4020,8 +5893,28 @@ function syncAdjustResourceMode(target) {
   if (state.adjustControls.borderRadiusRow) {
     state.adjustControls.borderRadiusRow.hidden = isResourceTarget || isTextTarget;
   }
+  if (state.adjustControls.borderRadiusToggle) {
+    state.adjustControls.borderRadiusToggle.hidden = isResourceTarget || isTextTarget;
+  }
+  if (state.adjustControls.borderRadiusCornersGrid) {
+    state.adjustControls.borderRadiusCornersGrid.hidden =
+      isResourceTarget || isTextTarget || !state.adjustBorderRadiusExpanded;
+  }
   if (state.adjustControls.resourceActions) {
     state.adjustControls.resourceActions.hidden = !isResourceTarget;
+  }
+  const hideOutlineSections = isResourceTarget || isTextTarget;
+  if (state.adjustControls.borderSection) {
+    state.adjustControls.borderSection.hidden = hideOutlineSections;
+  }
+  if (state.adjustControls.borderDivider) {
+    state.adjustControls.borderDivider.hidden = hideOutlineSections;
+  }
+  if (state.adjustControls.strokeSection) {
+    state.adjustControls.strokeSection.hidden = hideOutlineSections;
+  }
+  if (state.adjustControls.strokeDivider) {
+    state.adjustControls.strokeDivider.hidden = hideOutlineSections;
   }
   const addFillButton = state.adjustPopover.querySelector('[data-action="add-fill"]');
   if (addFillButton) {
@@ -4198,6 +6091,17 @@ function getFillPopoverAnchorRect() {
     );
   }
 
+  if (state.fillPopoverSource === "border") {
+    const row = state.adjustPopover.querySelector('[data-adjust-row="border"]');
+    return row?.getBoundingClientRect?.() || state.fillPopoverAnchorRect;
+  }
+
+  if (state.fillPopoverSource === "stroke") {
+    const index = state.fillPopoverOverlayIndex ?? 0;
+    const row = state.adjustPopover.querySelector(`[data-adjust-row="stroke"][data-stroke-index="${index}"]`);
+    return row?.getBoundingClientRect?.() || state.fillPopoverAnchorRect;
+  }
+
   const row =
     state.fillPopoverOverlayIndex !== null
       ? state.adjustPopover.querySelector(
@@ -4242,10 +6146,15 @@ function openFillPopover(anchorRect = null, { overlayIndex = null, source = "fil
   if (source !== "shadow") {
     closeShadowPopover();
   }
-  state.fillPopoverSource = source === "shadow" ? "shadow" : source === "text" ? "text" : "fill";
+  state.fillPopoverSource =
+    source === "shadow" || source === "text" || source === "border" || source === "stroke" ? source : "fill";
   state.fillPopoverFormatMenuOpen = false;
   state.fillPopoverOverlayIndex =
-    state.fillPopoverSource === "fill" && Number.isInteger(overlayIndex) && overlayIndex >= 0 ? overlayIndex : null;
+    (state.fillPopoverSource === "fill" || state.fillPopoverSource === "stroke") &&
+    Number.isInteger(overlayIndex) &&
+    overlayIndex >= 0
+      ? overlayIndex
+      : null;
   state.fillPopoverAnchorRect = anchorRect || state.fillPopoverAnchorRect;
   syncFillPopoverFromTarget(state.adjustTarget);
   state.fillPopover.dataset.open = "true";
@@ -4288,6 +6197,7 @@ function closeFillPopover() {
   state.fillPopoverFormatMenuOpen = false;
   state.fillPopoverSource = "fill";
   state.fillPopoverOverlayIndex = null;
+  state.fillPopoverImageSource = "";
   state.fillPopoverAnchorRect = null;
   if (state.adjustTarget) {
     syncAdjustPopoverFromTarget(state.adjustTarget);
@@ -4350,17 +6260,34 @@ function getAdjustSizeModeTitle(prop, mode) {
   return `设置${label}`;
 }
 
-function syncAdjustSizeLimitInput(input, value) {
-  if (!(input instanceof HTMLInputElement) || document.activeElement === input) {
+function syncAdjustInputValue(input, value, { force = false } = {}) {
+  if (!(input instanceof HTMLInputElement)) {
     return;
   }
-  input.value = value === "" ? "" : String(value);
+  if (!force && document.activeElement === input) {
+    return;
+  }
+  const nextValue = value === "" ? "" : String(value);
+  input.value = nextValue;
+  if (force && document.activeElement === input) {
+    input.dataset.adjustSyncedValue = nextValue;
+  }
 }
 
-function syncAdjustSizeLimitRows(values) {
+function syncAdjustSizeLimitInput(input, value, { force = false } = {}) {
+  syncAdjustInputValue(input, value, { force });
+}
+
+function syncAdjustSizeLimitRows(values, { forceSyncFocused = false } = {}) {
   const controls = state.adjustControls || {};
-  const hasMax = values.maxWidth !== "" || values.maxHeight !== "";
-  const hasMin = values.minWidth !== "" || values.minHeight !== "";
+  const maxFocused =
+    !forceSyncFocused &&
+    (document.activeElement === controls.maxWidth || document.activeElement === controls.maxHeight);
+  const minFocused =
+    !forceSyncFocused &&
+    (document.activeElement === controls.minWidth || document.activeElement === controls.minHeight);
+  const hasMax = maxFocused || values.maxWidth !== "" || values.maxHeight !== "";
+  const hasMin = minFocused || values.minWidth !== "" || values.minHeight !== "";
 
   if (controls.sizeLimitStack) {
     controls.sizeLimitStack.hidden = !hasMax && !hasMin;
@@ -4375,10 +6302,152 @@ function syncAdjustSizeLimitRows(values) {
     controls.minLimitRow.dataset.visible = hasMin ? "true" : "false";
   }
 
-  syncAdjustSizeLimitInput(controls.maxWidth, values.maxWidth);
-  syncAdjustSizeLimitInput(controls.maxHeight, values.maxHeight);
-  syncAdjustSizeLimitInput(controls.minWidth, values.minWidth);
-  syncAdjustSizeLimitInput(controls.minHeight, values.minHeight);
+  syncAdjustSizeLimitInput(controls.maxWidth, values.maxWidth, { force: forceSyncFocused });
+  syncAdjustSizeLimitInput(controls.maxHeight, values.maxHeight, { force: forceSyncFocused });
+  syncAdjustSizeLimitInput(controls.minWidth, values.minWidth, { force: forceSyncFocused });
+  syncAdjustSizeLimitInput(controls.minHeight, values.minHeight, { force: forceSyncFocused });
+}
+
+function syncAdjustSpacingControls(kind, values, { forceSyncFocused = false, hidden = false } = {}) {
+  const controls = state.adjustControls || {};
+  const isMargin = kind === "margin";
+  const expanded = !hidden && Boolean(isMargin ? state.adjustMarginExpanded : state.adjustPaddingExpanded);
+  const horizontalInput = isMargin ? controls.marginHorizontal : controls.paddingHorizontal;
+  const verticalInput = isMargin ? controls.marginVertical : controls.paddingVertical;
+  const toggleButton = isMargin ? controls.marginSidesToggle : controls.paddingSidesToggle;
+  const sidesGrid = isMargin ? controls.marginSidesGrid : controls.paddingSidesGrid;
+  const topInput = isMargin ? controls.marginTop : controls.paddingTop;
+  const rightInput = isMargin ? controls.marginRight : controls.paddingRight;
+  const bottomInput = isMargin ? controls.marginBottom : controls.paddingBottom;
+  const leftInput = isMargin ? controls.marginLeft : controls.paddingLeft;
+  const topValue = isMargin ? values.marginTop : values.paddingTop;
+  const rightValue = isMargin ? values.marginRight : values.paddingRight;
+  const bottomValue = isMargin ? values.marginBottom : values.paddingBottom;
+  const leftValue = isMargin ? values.marginLeft : values.paddingLeft;
+  const horizontalUniform = leftValue === rightValue;
+  const verticalUniform = topValue === bottomValue;
+
+  if (horizontalInput) {
+    if (horizontalUniform) {
+      horizontalInput.placeholder = "";
+      syncAdjustInputValue(horizontalInput, leftValue, { force: forceSyncFocused });
+    } else {
+      horizontalInput.placeholder = "混合";
+      syncAdjustInputValue(horizontalInput, "", { force: forceSyncFocused });
+    }
+  }
+  if (verticalInput) {
+    if (verticalUniform) {
+      verticalInput.placeholder = "";
+      syncAdjustInputValue(verticalInput, topValue, { force: forceSyncFocused });
+    } else {
+      verticalInput.placeholder = "混合";
+      syncAdjustInputValue(verticalInput, "", { force: forceSyncFocused });
+    }
+  }
+  if (toggleButton) {
+    toggleButton.hidden = hidden;
+    toggleButton.dataset.state = expanded ? "active" : "default";
+    toggleButton.setAttribute("aria-pressed", expanded ? "true" : "false");
+    toggleButton.setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+  if (sidesGrid) {
+    sidesGrid.hidden = !expanded;
+  }
+  if (topInput) {
+    syncAdjustInputValue(topInput, topValue, { force: forceSyncFocused });
+  }
+  if (rightInput) {
+    syncAdjustInputValue(rightInput, rightValue, { force: forceSyncFocused });
+  }
+  if (bottomInput) {
+    syncAdjustInputValue(bottomInput, bottomValue, { force: forceSyncFocused });
+  }
+  if (leftInput) {
+    syncAdjustInputValue(leftInput, leftValue, { force: forceSyncFocused });
+  }
+}
+
+function toggleAdjustPaddingSides() {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+
+  state.adjustPaddingExpanded = !state.adjustPaddingExpanded;
+  syncAdjustSpacingControls("padding", getAdjustValues(state.adjustTarget), {
+    forceSyncFocused: false,
+    hidden: false
+  });
+}
+
+function toggleAdjustMarginSides() {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget)) {
+    return;
+  }
+
+  state.adjustMarginExpanded = !state.adjustMarginExpanded;
+  syncAdjustSpacingControls("margin", getAdjustValues(state.adjustTarget), {
+    forceSyncFocused: false,
+    hidden: false
+  });
+}
+
+function syncAdjustBorderRadiusControls(values, { forceSyncFocused = false, hidden = false } = {}) {
+  const controls = state.adjustControls || {};
+  const expanded = !hidden && Boolean(state.adjustBorderRadiusExpanded);
+
+  if (controls.borderRadius) {
+    if (values.borderRadiusUniform) {
+      controls.borderRadius.placeholder = "";
+      syncAdjustInputValue(controls.borderRadius, normalizeAdjustBorderRadius(values.borderRadius), {
+        force: forceSyncFocused
+      });
+    } else {
+      controls.borderRadius.placeholder = "混合";
+      syncAdjustInputValue(controls.borderRadius, "", { force: forceSyncFocused });
+    }
+  }
+  if (controls.borderRadiusToggle) {
+    controls.borderRadiusToggle.hidden = hidden;
+    controls.borderRadiusToggle.dataset.state = expanded ? "active" : "default";
+    controls.borderRadiusToggle.setAttribute("aria-pressed", expanded ? "true" : "false");
+    controls.borderRadiusToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+  if (controls.borderRadiusCornersGrid) {
+    controls.borderRadiusCornersGrid.hidden = !expanded;
+  }
+  if (controls.borderTopLeftRadius) {
+    syncAdjustInputValue(controls.borderTopLeftRadius, normalizeAdjustBorderRadius(values.borderTopLeftRadius), {
+      force: forceSyncFocused
+    });
+  }
+  if (controls.borderTopRightRadius) {
+    syncAdjustInputValue(controls.borderTopRightRadius, normalizeAdjustBorderRadius(values.borderTopRightRadius), {
+      force: forceSyncFocused
+    });
+  }
+  if (controls.borderBottomRightRadius) {
+    syncAdjustInputValue(controls.borderBottomRightRadius, normalizeAdjustBorderRadius(values.borderBottomRightRadius), {
+      force: forceSyncFocused
+    });
+  }
+  if (controls.borderBottomLeftRadius) {
+    syncAdjustInputValue(controls.borderBottomLeftRadius, normalizeAdjustBorderRadius(values.borderBottomLeftRadius), {
+      force: forceSyncFocused
+    });
+  }
+}
+
+function toggleAdjustBorderRadiusCorners() {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget) || isTextAdjustTarget(state.adjustTarget)) {
+    return;
+  }
+
+  state.adjustBorderRadiusExpanded = !state.adjustBorderRadiusExpanded;
+  syncAdjustBorderRadiusControls(getAdjustValues(state.adjustTarget), {
+    forceSyncFocused: false,
+    hidden: false
+  });
 }
 
 function positionSizeMenu(anchorRect) {
@@ -4434,7 +6503,7 @@ function positionGapMenu(anchorRect) {
 }
 
 function openSizeMenu(prop, anchorRect = null) {
-  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget)) {
+  if (!state.adjustTarget) {
     return;
   }
 
@@ -4527,16 +6596,47 @@ function applyAdjustGapMode(mode, { commit = false } = {}) {
       0
     );
     const physicalAlignment = getPhysicalAlignment(currentValues);
-    element.style.gap = `${restoredGap}px`;
-    if (currentValues.layoutDirection === "column") {
-      element.style.justifyContent = physicalPositionToFlex(physicalAlignment.vertical);
-      element.style.alignItems = physicalPositionToFlex(physicalAlignment.horizontal);
+    const isColumn = currentValues.layoutDirection === "column";
+    if (currentValues.layoutWrap) {
+      const mainGapProp = isColumn ? "rowGap" : "columnGap";
+      const crossGapProp = isColumn ? "columnGap" : "rowGap";
+      element.style[mainGapProp] = `${restoredGap}px`;
+      if (!element.style[crossGapProp]) {
+        element.style[crossGapProp] = `${clampNumber(currentValues.crossGap, 0, 999, 0)}px`;
+      }
+      if (isColumn) {
+        const hAlign = physicalPositionToFlex(physicalAlignment.horizontal);
+        element.style.justifyContent = physicalPositionToFlex(physicalAlignment.vertical);
+        element.style.alignItems = hAlign;
+        element.style.alignContent = hAlign;
+      } else {
+        const vAlign = physicalPositionToFlex(physicalAlignment.vertical);
+        element.style.justifyContent = physicalPositionToFlex(physicalAlignment.horizontal);
+        element.style.alignItems = vAlign;
+        element.style.alignContent = vAlign;
+      }
     } else {
-      element.style.justifyContent = physicalPositionToFlex(physicalAlignment.horizontal);
-      element.style.alignItems = physicalPositionToFlex(physicalAlignment.vertical);
+      element.style.gap = `${restoredGap}px`;
+      if (isColumn) {
+        element.style.justifyContent = physicalPositionToFlex(physicalAlignment.vertical);
+        element.style.alignItems = physicalPositionToFlex(physicalAlignment.horizontal);
+      } else {
+        element.style.justifyContent = physicalPositionToFlex(physicalAlignment.horizontal);
+        element.style.alignItems = physicalPositionToFlex(physicalAlignment.vertical);
+      }
     }
   } else {
-    element.style.gap = "0px";
+    if (currentValues.layoutWrap) {
+      const isColumn = currentValues.layoutDirection === "column";
+      const mainGapProp = isColumn ? "rowGap" : "columnGap";
+      const crossGapProp = isColumn ? "columnGap" : "rowGap";
+      element.style[mainGapProp] = "0px";
+      if (!element.style[crossGapProp]) {
+        element.style[crossGapProp] = `${clampNumber(currentValues.crossGap, 0, 999, 0)}px`;
+      }
+    } else {
+      element.style.gap = "0px";
+    }
     element.style.justifyContent = normalizedMode === "auto" ? "space-between" : "space-around";
   }
 
@@ -4551,11 +6651,11 @@ function applyAdjustGapMode(mode, { commit = false } = {}) {
 }
 
 function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
-  if (!state.adjustTarget || !prop || isSvgResourceTarget(state.adjustTarget)) {
+  if (!state.adjustTarget || !prop) {
     return;
   }
 
-  const element = getAdjustTargetElement(state.adjustTarget);
+  const element = getAdjustSizeTargetElement(state.adjustTarget);
   if (!(element instanceof Element)) {
     return;
   }
@@ -4575,7 +6675,8 @@ function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
 
   if (isAdjustSizeLimitMode(rawMode)) {
     const styleProp = getAdjustSizeLimitProp(normalizedProp, rawMode);
-    const initialValue = element.style[styleProp] ? parsePixelValue(element.style[styleProp], 0) : parsePixelValue(sizeValue, 0);
+    const existingLimit = getInlineSizeLimitValue(element, normalizedProp, rawMode);
+    const initialValue = existingLimit !== "" ? parsePixelValue(existingLimit, 0) : parsePixelValue(sizeValue, 0);
     applyAdjustSizeLimit(styleProp, initialValue, { commit, sync });
     return;
   }
@@ -4588,13 +6689,13 @@ function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
       element.style.flexGrow = "0";
       element.style.flexBasis = "auto";
     }
-    if (normalizedProp === "width") {
-      element.style.alignSelf = element.style.alignSelf === "stretch" ? "" : element.style.alignSelf;
-      element.style.width = sizeValue;
-    } else {
-      element.style.alignSelf = element.style.alignSelf === "stretch" ? "" : element.style.alignSelf;
-      element.style.height = sizeValue;
-    }
+    element.style.alignSelf = element.style.alignSelf === "stretch" ? "" : element.style.alignSelf;
+    applyAdjustFixedSize(
+      state.adjustTarget,
+      element,
+      normalizedProp,
+      Math.max(0, Math.round(normalizedProp === "width" ? rect.width : rect.height))
+    );
   }
 
   if (targetMode === "hug") {
@@ -4834,7 +6935,7 @@ function applyShadowPopoverInput(prop, rawValue, { commit = false, sync = true }
   }
 }
 
-function syncAdjustPopoverFromTarget(target) {
+function syncAdjustPopoverFromTarget(target, { forceSyncFocused = false } = {}) {
   if (!state.adjustPopover || !target) {
     return;
   }
@@ -4852,16 +6953,34 @@ function syncAdjustPopoverFromTarget(target) {
   const activeBaseShadowType =
     isShadowPopoverOpen && state.shadowPopoverOverlayIndex === null ? state.shadowPopoverType : null;
   syncAdjustSegments("layoutDirection", values.layoutDirection);
+  if (state.adjustControls.layoutWrapToggle) {
+    const canWrap = values.layoutDirection !== "none";
+    const isWrapActive = canWrap && values.layoutWrap;
+    state.adjustControls.layoutWrapToggle.disabled = !canWrap;
+    state.adjustControls.layoutWrapToggle.dataset.state = isWrapActive ? "active" : "inactive";
+    state.adjustControls.layoutWrapToggle.setAttribute("aria-pressed", isWrapActive ? "true" : "false");
+    state.adjustControls.layoutWrapToggle.title = canWrap
+      ? isWrapActive
+        ? "关闭自动换行（flex-wrap: nowrap）"
+        : "开启自动换行（flex-wrap: wrap）"
+      : "先选择横向或纵向布局后再开启自动换行";
+  }
   syncAdjustSegments("textAlign", values.textAlign);
   syncAdjustAlignmentGrid(values);
   const baseFillValue = isTextTarget
     ? values.textColorCss || values.textColor || DEFAULT_FILL_HEX
     : persistedTarget?.adjustStoredBackgroundColor || values.backgroundColorCss || values.backgroundColor;
-  const baseFillSwatch = !isTextTarget && persistedTarget?.adjustFillType === "gradient" && persistedTarget?.adjustStoredBackgroundImage
-    ? persistedTarget.adjustStoredBackgroundImage
-    : baseFillValue;
   const baseFillEnabled = isTextTarget || Boolean(persistedTarget?.adjustFillEnabled);
   const baseFillIsGradient = !isTextTarget && persistedTarget?.adjustFillType === "gradient";
+  const baseFillIsImage = !isTextTarget && persistedTarget?.adjustFillType === "image";
+  const baseFillIsNonColor = baseFillIsGradient || baseFillIsImage;
+  const baseFillImageUrl = baseFillIsImage ? extractFirstBackgroundImageUrl(persistedTarget?.adjustStoredBackgroundImage) : "";
+  const baseFillSwatch =
+    baseFillIsImage && persistedTarget?.adjustStoredBackgroundImage
+      ? buildImageFillSwatchCss(persistedTarget.adjustStoredBackgroundImage)
+      : baseFillIsGradient && persistedTarget?.adjustStoredBackgroundImage
+        ? persistedTarget.adjustStoredBackgroundImage
+        : baseFillValue;
 
   if (state.adjustControls.backgroundColorInput) {
     state.adjustControls.backgroundColorInput.value =
@@ -4870,24 +6989,37 @@ function syncAdjustPopoverFromTarget(target) {
         : persistedTarget?.adjustStoredBackgroundHex || values.backgroundColor || DEFAULT_FILL_HEX;
   }
   if (state.adjustControls.backgroundColorText) {
-    state.adjustControls.backgroundColorText.value = baseFillEnabled
-      ? (
-          baseFillIsGradient
-            ? "线性渐变"
-            : formatAdjustColorHexValue(baseFillValue)
-        ) || "无填充"
-      : "无填充";
-    state.adjustControls.backgroundColorText.readOnly = !baseFillEnabled || baseFillIsGradient;
+    syncAdjustInputValue(
+      state.adjustControls.backgroundColorText,
+      baseFillEnabled
+        ? (
+            baseFillIsImage
+              ? "图片"
+              : baseFillIsGradient
+                ? "线性渐变"
+                : formatAdjustColorHexValue(baseFillValue)
+          ) || "无填充"
+        : "无填充",
+      { force: forceSyncFocused }
+    );
+    state.adjustControls.backgroundColorText.readOnly = !baseFillEnabled || baseFillIsNonColor;
+    state.adjustControls.backgroundColorText.title = baseFillIsImage
+      ? (baseFillImageUrl ? `图片：${baseFillImageUrl}` : "图片")
+      : "";
   }
   if (state.adjustControls.backgroundColorAlpha) {
-    state.adjustControls.backgroundColorAlpha.value = baseFillEnabled
-      ? formatAdjustColorAlphaValue(baseFillValue, 100)
-      : "100";
-    state.adjustControls.backgroundColorAlpha.readOnly = !baseFillEnabled || baseFillIsGradient;
+    syncAdjustInputValue(
+      state.adjustControls.backgroundColorAlpha,
+      baseFillEnabled ? formatAdjustColorAlphaValue(baseFillValue, 100) : "100",
+      { force: forceSyncFocused }
+    );
+    state.adjustControls.backgroundColorAlpha.readOnly = !baseFillEnabled || baseFillIsNonColor;
   }
   if (state.adjustControls.backgroundColorRow) {
     state.adjustControls.backgroundColorRow.dataset.state =
-      isFillPopoverOpen && state.fillPopoverOverlayIndex === null && (!isTextTarget || state.fillPopoverSource === "text")
+      isFillPopoverOpen &&
+      state.fillPopoverOverlayIndex === null &&
+      (isTextTarget ? state.fillPopoverSource === "text" : state.fillPopoverSource === "fill")
         ? "active"
         : "default";
     state.adjustControls.backgroundColorRow.dataset.visible =
@@ -4895,6 +7027,11 @@ function syncAdjustPopoverFromTarget(target) {
   }
   if (state.adjustControls.backgroundColorSwatch) {
     state.adjustControls.backgroundColorSwatch.dataset.empty = baseFillEnabled ? "false" : "true";
+    state.adjustControls.backgroundColorSwatch.dataset.fillType = baseFillIsImage
+      ? "image"
+      : baseFillIsGradient
+        ? "gradient"
+        : "color";
     state.adjustControls.backgroundColorSwatch.style.setProperty(
       "--swatch-color",
       baseFillEnabled ? baseFillSwatch : "transparent"
@@ -4903,23 +7040,30 @@ function syncAdjustPopoverFromTarget(target) {
       ? "transparent"
       : "var(--chat-context-picker-swatch-border, #ebebeb)";
   }
-  if (state.adjustControls.textContent && document.activeElement !== state.adjustControls.textContent) {
+  if (state.adjustControls.textContent && (forceSyncFocused || document.activeElement !== state.adjustControls.textContent)) {
     state.adjustControls.textContent.value = values.textContent;
+    if (forceSyncFocused && document.activeElement === state.adjustControls.textContent) {
+      state.adjustControls.textContent.dataset.adjustSyncedValue = state.adjustControls.textContent.value;
+    }
   }
   if (state.adjustControls.fontSize) {
-    state.adjustControls.fontSize.value = String(values.fontSize);
+    syncAdjustInputValue(state.adjustControls.fontSize, values.fontSize, { force: forceSyncFocused });
   }
   if (state.adjustControls.fontWeight) {
-    state.adjustControls.fontWeight.value = String(values.fontWeight);
+    syncAdjustInputValue(state.adjustControls.fontWeight, values.fontWeight, { force: forceSyncFocused });
   }
   if (state.adjustControls.lineHeight) {
-    state.adjustControls.lineHeight.value = String(values.lineHeight);
+    syncAdjustInputValue(state.adjustControls.lineHeight, values.lineHeight, { force: forceSyncFocused });
   }
   if (state.adjustControls.textColorInput) {
     state.adjustControls.textColorInput.value = values.textColor || DEFAULT_FILL_HEX;
   }
-  if (state.adjustControls.textColorText && document.activeElement !== state.adjustControls.textColorText) {
-    state.adjustControls.textColorText.value = formatAdjustColorHexValue(values.textColorCss || values.textColor, "000000");
+  if (state.adjustControls.textColorText) {
+    syncAdjustInputValue(
+      state.adjustControls.textColorText,
+      formatAdjustColorHexValue(values.textColorCss || values.textColor, "000000"),
+      { force: forceSyncFocused }
+    );
   }
   if (state.adjustControls.textColorSwatch) {
     state.adjustControls.textColorSwatch.dataset.empty = "false";
@@ -4927,7 +7071,9 @@ function syncAdjustPopoverFromTarget(target) {
     state.adjustControls.textColorSwatch.style.borderColor = "transparent";
   }
   if (state.adjustControls.width) {
-    state.adjustControls.width.value = String(getAdjustSizeDisplayValue(values, "width"));
+    syncAdjustInputValue(state.adjustControls.width, getAdjustSizeDisplayValue(values, "width"), {
+      force: forceSyncFocused
+    });
     const widthReadOnly = values.widthMode === "hug" || values.widthMode === "fill";
     state.adjustControls.width.readOnly = widthReadOnly;
     state.adjustControls.width.setAttribute("aria-readonly", widthReadOnly ? "true" : "false");
@@ -4943,7 +7089,9 @@ function syncAdjustPopoverFromTarget(target) {
     }
   }
   if (state.adjustControls.height) {
-    state.adjustControls.height.value = String(getAdjustSizeDisplayValue(values, "height"));
+    syncAdjustInputValue(state.adjustControls.height, getAdjustSizeDisplayValue(values, "height"), {
+      force: forceSyncFocused
+    });
     const heightReadOnly = values.heightMode === "hug" || values.heightMode === "fill";
     state.adjustControls.height.readOnly = heightReadOnly;
     state.adjustControls.height.setAttribute("aria-readonly", heightReadOnly ? "true" : "false");
@@ -4958,12 +7106,15 @@ function syncAdjustPopoverFromTarget(target) {
       heightButton.setAttribute("aria-expanded", activeSizeMenuProp === "height" ? "true" : "false");
     }
   }
-  syncAdjustSizeLimitRows(values);
-  if (state.adjustControls.borderRadius) {
-    state.adjustControls.borderRadius.value = String(normalizeAdjustBorderRadius(values.borderRadius));
-  }
+  syncAdjustSizeLimitRows(values, { forceSyncFocused });
+  syncAdjustAspectLockControl(persistedTarget);
+  syncAdjustBorderRadiusControls(values, {
+    forceSyncFocused,
+    hidden: isSvgResourceTarget(persistedTarget) || isTextAdjustTarget(persistedTarget)
+  });
+  syncAdjustOutlineControls(persistedTarget, { forceSyncFocused });
   if (state.adjustControls.opacity) {
-    state.adjustControls.opacity.value = String(values.opacity);
+    syncAdjustInputValue(state.adjustControls.opacity, values.opacity, { force: forceSyncFocused });
   }
   if (state.adjustControls.gap) {
     const gapDisplayValue =
@@ -4972,15 +7123,32 @@ function syncAdjustPopoverFromTarget(target) {
         : Number.isFinite(persistedTarget?.adjustStoredGap)
           ? persistedTarget.adjustStoredGap
           : values.gap;
-    state.adjustControls.gap.value = String(gapDisplayValue);
+    syncAdjustInputValue(state.adjustControls.gap, gapDisplayValue, { force: forceSyncFocused });
     state.adjustControls.gap.readOnly = values.spacingMode !== "gap";
     state.adjustControls.gap.setAttribute("aria-readonly", values.spacingMode !== "gap" ? "true" : "false");
     state.adjustControls.gap.title =
       values.spacingMode === "gap"
-        ? "自定义 gap 间距"
+        ? values.layoutWrap
+          ? values.layoutDirection === "column"
+            ? "纵向行间距（row-gap）"
+            : "横向列间距（column-gap）"
+          : "自定义 gap 间距"
         : values.spacingMode === "auto"
           ? "当前为 Auto：space-between"
           : "当前为 Special：space-around";
+  }
+  if (state.adjustControls.crossGapRow) {
+    state.adjustControls.crossGapRow.hidden = !values.layoutWrap;
+  }
+  if (state.adjustControls.crossGapIcon) {
+    state.adjustControls.crossGapIcon.innerHTML =
+      values.layoutDirection === "column" ? icon("gap") : icon("gapVertical");
+  }
+  if (state.adjustControls.crossGap) {
+    syncAdjustInputValue(state.adjustControls.crossGap, values.crossGap, { force: forceSyncFocused });
+    const crossLabel = values.layoutDirection === "column" ? "换行列间距（column-gap）" : "换行行间距（row-gap）";
+    state.adjustControls.crossGap.setAttribute("aria-label", crossLabel);
+    state.adjustControls.crossGap.title = crossLabel;
   }
   if (state.adjustControls.gapRow) {
     state.adjustControls.gapRow.dataset.gapMode = values.spacingMode;
@@ -4991,18 +7159,15 @@ function syncAdjustPopoverFromTarget(target) {
       gapButton.setAttribute("aria-expanded", isGapMenuOpen ? "true" : "false");
     }
   }
-  if (state.adjustControls.paddingTop) {
-    state.adjustControls.paddingTop.value = String(values.paddingTop);
-  }
-  if (state.adjustControls.paddingRight) {
-    state.adjustControls.paddingRight.value = String(values.paddingRight);
-  }
-  if (state.adjustControls.paddingBottom) {
-    state.adjustControls.paddingBottom.value = String(values.paddingBottom);
-  }
-  if (state.adjustControls.paddingLeft) {
-    state.adjustControls.paddingLeft.value = String(values.paddingLeft);
-  }
+  const isResourceTarget = isSvgResourceTarget(persistedTarget);
+  syncAdjustSpacingControls("padding", values, {
+    forceSyncFocused,
+    hidden: isResourceTarget
+  });
+  syncAdjustSpacingControls("margin", values, {
+    forceSyncFocused,
+    hidden: isResourceTarget
+  });
   if (state.adjustControls.shadowStack) {
     const hasShadowLayer = Boolean(
       (persistedTarget?.adjustAddedOuterShadowLayers || []).length
@@ -5072,6 +7237,20 @@ function isAdjustOpen() {
   return Boolean(state.adjustPopover && state.adjustPopover.dataset.open === "true");
 }
 
+function hasPendingAdjustChanges() {
+  if (!state.adjustTarget || !state.adjustStyleBaseline) {
+    return false;
+  }
+
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return false;
+  }
+
+  const currentSnapshot = captureCurrentAdjustStyleBaseline(element);
+  return !areStyleGroupSnapshotsEqual(state.adjustStyleBaseline, currentSnapshot);
+}
+
 function commitAdjustChanges() {
   if (!state.adjustTarget) {
     return;
@@ -5116,6 +7295,13 @@ function openAdjustPopover(target, anchorRect = null) {
   state.adjustTarget = persistedTarget;
   beginHoverLockForAdjustTarget(persistedTarget);
   state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(persistedTarget));
+  const initialValues = getAdjustValues(persistedTarget);
+  state.adjustPaddingExpanded = false;
+  state.adjustMarginExpanded = false;
+  state.adjustBorderRadiusExpanded =
+    !isTextAdjustTarget(persistedTarget) &&
+    !isSvgResourceTarget(persistedTarget) &&
+    !initialValues.borderRadiusUniform;
   clearAdjustLayerSelection();
   syncAdjustPopoverFromTarget(persistedTarget);
   positionAdjustPopover(persistedTarget, anchorRect);
@@ -5127,13 +7313,15 @@ function openAdjustPopover(target, anchorRect = null) {
   scheduleAdjustShadowHydration(persistedTarget);
 }
 
-function closeAdjustPopover() {
+function closeAdjustPopover({ commit = true } = {}) {
   if (!state.adjustPopover) {
     return;
   }
 
   clearPendingAdjustShadowHydration();
-  commitAdjustChanges();
+  if (commit) {
+    commitAdjustChanges();
+  }
   closeSizeMenu();
   closeGapMenu();
   closeFillPopover();
@@ -5141,6 +7329,9 @@ function closeAdjustPopover() {
   endHoverLock();
   state.adjustPopover.dataset.open = "false";
   state.adjustTarget = null;
+  state.adjustPaddingExpanded = false;
+  state.adjustMarginExpanded = false;
+  state.adjustBorderRadiusExpanded = false;
   state.adjustTargetHighlightPointerActive = false;
   state.adjustTargetHighlightSuppressed = false;
   state.adjustStyleBaseline = null;
@@ -5172,6 +7363,8 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
   }
   normalizeFlexChildMargins(element);
 
+  const isWrapped = currentValues.layoutWrap === true;
+  const direction = window.getComputedStyle(element).flexDirection.startsWith("column") ? "column" : "row";
   if (currentValues.spacingMode === "gap") {
     persistedTarget.adjustStoredGap = currentValues.gap;
   } else {
@@ -5181,23 +7374,42 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
       999,
       0
     );
-    element.style.gap = `${restoredGap}px`;
+    if (isWrapped) {
+      element.style[direction === "column" ? "rowGap" : "columnGap"] = `${restoredGap}px`;
+    } else {
+      element.style.gap = `${restoredGap}px`;
+    }
   }
 
-  const direction = window.getComputedStyle(element).flexDirection.startsWith("column") ? "column" : "row";
   if (currentValues.spacingMode === "auto" || currentValues.spacingMode === "special") {
     if (direction === "column") {
-      element.style.alignItems = physicalPositionToFlex(horizontal);
+      const hAlign = physicalPositionToFlex(horizontal);
+      element.style.alignItems = hAlign;
+      if (isWrapped) {
+        element.style.alignContent = hAlign;
+      }
     } else {
-      element.style.alignItems = physicalPositionToFlex(vertical);
+      const vAlign = physicalPositionToFlex(vertical);
+      element.style.alignItems = vAlign;
+      if (isWrapped) {
+        element.style.alignContent = vAlign;
+      }
     }
   } else {
     if (direction === "column") {
+      const hAlign = physicalPositionToFlex(horizontal);
       element.style.justifyContent = physicalPositionToFlex(vertical);
-      element.style.alignItems = physicalPositionToFlex(horizontal);
+      element.style.alignItems = hAlign;
+      if (isWrapped) {
+        element.style.alignContent = hAlign;
+      }
     } else {
+      const vAlign = physicalPositionToFlex(vertical);
       element.style.justifyContent = physicalPositionToFlex(horizontal);
-      element.style.alignItems = physicalPositionToFlex(vertical);
+      element.style.alignItems = vAlign;
+      if (isWrapped) {
+        element.style.alignContent = vAlign;
+      }
     }
   }
 
@@ -5211,12 +7423,12 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
   }
 }
 
-function applyAdjustSizeLimit(limitKey, rawValue, { commit = false, sync = true } = {}) {
-  if (!state.adjustTarget || !limitKey || isSvgResourceTarget(state.adjustTarget)) {
+function applyAdjustSizeLimit(limitKey, rawValue, { commit = false, sync = true, forceSyncFocused = false } = {}) {
+  if (!state.adjustTarget || !limitKey) {
     return;
   }
 
-  const element = getAdjustTargetElement(state.adjustTarget);
+  const element = getAdjustSizeTargetElement(state.adjustTarget);
   if (!(element instanceof Element)) {
     return;
   }
@@ -5232,24 +7444,38 @@ function applyAdjustSizeLimit(limitKey, rawValue, { commit = false, sync = true 
 
   if (String(rawValue ?? "").trim() === "") {
     element.style[limit.styleProp] = "";
+    const computedAfterClear = String(window.getComputedStyle(element)?.[limit.styleProp] || "").trim().toLowerCase();
+    if (limit.mode === "min") {
+      if (/^\d+(?:\.\d+)?px$/i.test(computedAfterClear) && Number.parseFloat(computedAfterClear) > 0) {
+        element.style[limit.styleProp] = "0px";
+      }
+    } else if (/^\d+(?:\.\d+)?px$/i.test(computedAfterClear)) {
+      element.style[limit.styleProp] = "none";
+    }
   } else {
-    element.style[limit.styleProp] = `${clampNumber(rawValue, 0, 9999, 0)}px`;
+    const styles = window.getComputedStyle(element);
+    const extra = getAdjustBorderBoxExtra(styles, limit.prop);
+    const targetPx = Math.max(0, Math.round(clampNumber(rawValue, 0, 9999, 0)));
+    const cssPx = Math.max(0, Math.round(targetPx - extra));
+    element.style[limit.styleProp] = `${cssPx}px`;
   }
 
   refreshAdjustPromptText(state.adjustTarget);
   syncAssociatedAdjustTargetsFromSource();
   if (sync) {
-    syncAdjustPopoverFromTarget(state.adjustTarget);
+    syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
     syncSizeMenuFromTarget(state.adjustTarget);
   }
   renderSelectionAndHighlights();
 
   if (commit) {
     commitAdjustChanges();
+  } else if (typeof syncHistoryButtons === "function") {
+    syncHistoryButtons();
   }
 }
 
-function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}) {
+function applyAdjustControl(prop, rawValue, { commit = false, sync = true, forceSyncFocused = false } = {}) {
   if (!state.adjustTarget) {
     return;
   }
@@ -5299,36 +7525,77 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}
   if (prop === "layoutDirection") {
     const currentValues = getAdjustValues(state.adjustTarget);
     const currentPhysicalAlignment = getPhysicalAlignment(currentValues);
+    const preserveJustifySpacing = currentValues.spacingMode === "auto" || currentValues.spacingMode === "special";
     if (rawValue === "none") {
       element.style.display = "";
       element.style.flexDirection = "";
+      element.style.flexWrap = "";
       element.style.justifyContent = "";
       element.style.alignItems = "";
+      element.style.alignContent = "";
     } else {
+      const nextDirection = rawValue === "column" ? "column" : "row";
+      const keepWrap = currentValues.layoutDirection !== "none" && currentValues.layoutWrap === true;
       element.style.display = "flex";
-      element.style.flexDirection = rawValue;
+      element.style.flexDirection = nextDirection;
+      element.style.flexWrap = keepWrap ? "wrap" : "nowrap";
       normalizeFlexChildMargins(element);
-      if (rawValue === "column") {
-        element.style.justifyContent = physicalPositionToFlex(currentPhysicalAlignment.vertical);
-        element.style.alignItems = physicalPositionToFlex(currentPhysicalAlignment.horizontal);
+      if (nextDirection === "column") {
+        const hAlign = physicalPositionToFlex(currentPhysicalAlignment.horizontal);
+        if (!preserveJustifySpacing) {
+          element.style.justifyContent = physicalPositionToFlex(currentPhysicalAlignment.vertical);
+        }
+        element.style.alignItems = hAlign;
+        element.style.alignContent = keepWrap ? hAlign : "";
       } else {
-        element.style.justifyContent = physicalPositionToFlex(currentPhysicalAlignment.horizontal);
-        element.style.alignItems = physicalPositionToFlex(currentPhysicalAlignment.vertical);
+        const vAlign = physicalPositionToFlex(currentPhysicalAlignment.vertical);
+        if (!preserveJustifySpacing) {
+          element.style.justifyContent = physicalPositionToFlex(currentPhysicalAlignment.horizontal);
+        }
+        element.style.alignItems = vAlign;
+        element.style.alignContent = keepWrap ? vAlign : "";
       }
     }
     syncAdjustSegments("layoutDirection", rawValue);
   }
 
+  if (prop === "layoutWrap") {
+    const currentValues = getAdjustValues(state.adjustTarget);
+    if (currentValues.layoutDirection !== "none") {
+      const enableWrap = rawValue === true || rawValue === "true" || rawValue === "wrap";
+      const currentPhysicalAlignment = getPhysicalAlignment(currentValues);
+      const isColumn = currentValues.layoutDirection === "column";
+      element.style.display = "flex";
+      element.style.flexDirection = isColumn ? "column" : "row";
+      element.style.flexWrap = enableWrap ? "wrap" : "nowrap";
+      if (enableWrap) {
+        const crossAlign = physicalPositionToFlex(
+          isColumn ? currentPhysicalAlignment.horizontal : currentPhysicalAlignment.vertical
+        );
+        element.style.alignItems = crossAlign;
+        element.style.alignContent = crossAlign;
+      } else {
+        element.style.alignContent = "";
+        element.style.rowGap = "";
+        element.style.columnGap = "";
+        if (currentValues.spacingMode === "gap") {
+          element.style.gap = `${clampNumber(currentValues.gap, 0, 999, 0)}px`;
+        }
+      }
+    }
+  }
+
   if (prop === "width") {
-    element.style.width = `${clampNumber(rawValue, 0, 9999, 0)}px`;
+    applyAdjustSizeWithAspectRatio(state.adjustTarget, element, "width", rawValue, { sync });
   }
 
   if (prop === "height") {
-    element.style.height = `${clampNumber(rawValue, 0, 9999, 0)}px`;
+    applyAdjustSizeWithAspectRatio(state.adjustTarget, element, "height", rawValue, { sync });
   }
 
   if (prop === "gap") {
-    const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+    const currentValues = getAdjustValues(state.adjustTarget);
+    const persistedTarget = ensureAdjustLayerState(state.adjustTarget, currentValues);
     const nextGap = clampNumber(rawValue, 0, 999, 0);
     if (persistedTarget) {
       persistedTarget.adjustStoredGap = nextGap;
@@ -5336,7 +7603,46 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}
     if (getAdjustGapMode(state.adjustTarget) !== "gap") {
       applyAdjustGapMode("gap", { commit: false });
     }
-    element.style.gap = `${nextGap}px`;
+    if (currentValues.layoutWrap) {
+      const isColumn = currentValues.layoutDirection === "column";
+      const mainGapProp = isColumn ? "rowGap" : "columnGap";
+      const crossGapProp = isColumn ? "columnGap" : "rowGap";
+      element.style[mainGapProp] = `${nextGap}px`;
+      if (!element.style[crossGapProp]) {
+        element.style[crossGapProp] = `${clampNumber(currentValues.crossGap, 0, 999, 0)}px`;
+      }
+    } else {
+      element.style.gap = `${nextGap}px`;
+    }
+  }
+
+  if (prop === "crossGap") {
+    const currentValues = getAdjustValues(state.adjustTarget);
+    const nextCrossGap = clampNumber(rawValue, 0, 999, 0);
+    if (currentValues.layoutDirection !== "none") {
+      const isColumn = currentValues.layoutDirection === "column";
+      const mainGapProp = isColumn ? "rowGap" : "columnGap";
+      const crossGapProp = isColumn ? "columnGap" : "rowGap";
+      element.style.display = "flex";
+      element.style.flexDirection = isColumn ? "column" : "row";
+      element.style.flexWrap = "wrap";
+      element.style[crossGapProp] = `${nextCrossGap}px`;
+      if (!element.style[mainGapProp] && currentValues.spacingMode === "gap") {
+        element.style[mainGapProp] = `${clampNumber(currentValues.gap, 0, 999, 0)}px`;
+      }
+    }
+  }
+
+  if (prop === "paddingHorizontal") {
+    const nextPadding = `${clampNumber(rawValue, 0, 999, 0)}px`;
+    element.style.paddingLeft = nextPadding;
+    element.style.paddingRight = nextPadding;
+  }
+
+  if (prop === "paddingVertical") {
+    const nextPadding = `${clampNumber(rawValue, 0, 999, 0)}px`;
+    element.style.paddingTop = nextPadding;
+    element.style.paddingBottom = nextPadding;
   }
 
   if (prop === "paddingTop") {
@@ -5353,6 +7659,34 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}
 
   if (prop === "paddingLeft") {
     element.style.paddingLeft = `${clampNumber(rawValue, 0, 999, 0)}px`;
+  }
+
+  if (prop === "marginHorizontal") {
+    const nextMargin = `${clampNumber(rawValue, -999, 999, 0)}px`;
+    element.style.marginLeft = nextMargin;
+    element.style.marginRight = nextMargin;
+  }
+
+  if (prop === "marginVertical") {
+    const nextMargin = `${clampNumber(rawValue, -999, 999, 0)}px`;
+    element.style.marginTop = nextMargin;
+    element.style.marginBottom = nextMargin;
+  }
+
+  if (prop === "marginTop") {
+    element.style.marginTop = `${clampNumber(rawValue, -999, 999, 0)}px`;
+  }
+
+  if (prop === "marginRight") {
+    element.style.marginRight = `${clampNumber(rawValue, -999, 999, 0)}px`;
+  }
+
+  if (prop === "marginBottom") {
+    element.style.marginBottom = `${clampNumber(rawValue, -999, 999, 0)}px`;
+  }
+
+  if (prop === "marginLeft") {
+    element.style.marginLeft = `${clampNumber(rawValue, -999, 999, 0)}px`;
   }
 
   if (prop === "backgroundColor") {
@@ -5379,6 +7713,15 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}
     element.style.borderRadius = `${normalizeAdjustBorderRadius(rawValue)}px`;
   }
 
+  if (
+    prop === "borderTopLeftRadius" ||
+    prop === "borderTopRightRadius" ||
+    prop === "borderBottomRightRadius" ||
+    prop === "borderBottomLeftRadius"
+  ) {
+    element.style[prop] = `${normalizeAdjustBorderRadius(rawValue)}px`;
+  }
+
   if (prop === "opacity") {
     element.style.opacity = String(clampNumber(rawValue, 0, 100, 100) / 100);
   }
@@ -5402,14 +7745,34 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true } = {}
     applyShadowLayerState(persistedTarget);
   }
 
+  if (
+    prop === "width" ||
+    prop === "height" ||
+    prop === "borderRadius" ||
+    prop === "borderTopLeftRadius" ||
+    prop === "borderTopRightRadius" ||
+    prop === "borderBottomRightRadius" ||
+    prop === "borderBottomLeftRadius" ||
+    prop === "paddingHorizontal" ||
+    prop === "paddingVertical" ||
+    prop === "paddingTop" ||
+    prop === "paddingRight" ||
+    prop === "paddingBottom" ||
+    prop === "paddingLeft"
+  ) {
+    refreshActiveDashedOutlines(state.adjustTarget);
+  }
+
   refreshAdjustPromptText(state.adjustTarget);
   syncAssociatedAdjustTargetsFromSource();
   if (sync) {
-    syncAdjustPopoverFromTarget(state.adjustTarget);
+    syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
   }
   renderSelectionAndHighlights();
 
   if (commit) {
     commitAdjustChanges();
+  } else if (typeof syncHistoryButtons === "function") {
+    syncHistoryButtons();
   }
 }
