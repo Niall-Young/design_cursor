@@ -381,16 +381,21 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 
 .chat-context-picker-prompt-input-shell {
   margin-top: 12px;
-  border: 1px solid #ebebeb;
+  border: 1px solid transparent;
   border-radius: 8px;
-  background: #ffffff;
+  background: #f5f5f5;
   padding: 12px;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.chat-context-picker-prompt-input-shell:hover {
+  background: #eeeeee;
 }
 
 .chat-context-picker-prompt-input-shell:focus-within {
   border-color: #2a59ff;
-  box-shadow: none;
+  background: #f5f5f5;
+  box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
 .chat-context-picker-prompt-input {
@@ -417,7 +422,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-prompt-input::placeholder {
-  color: #c0c0c0;
+  color: #a3a3a3;
 }
 
 .chat-context-picker-prompt-input:focus,
@@ -582,7 +587,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: #f7f7f7;
+  background: #f5f5f5;
 }
 
 .chat-context-picker-fill-segment {
@@ -602,7 +607,6 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 
 .chat-context-picker-fill-segment:hover,
 .chat-context-picker-fill-format-option:hover,
-.chat-context-picker-fill-format-trigger:hover,
 .chat-context-picker-fill-action:hover {
   background: rgba(255, 255, 255, 0.8);
 }
@@ -638,13 +642,14 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 .chat-context-picker-fill-angle-field {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 32px;
   width: 100px;
   padding: 5px 12px;
-  border: 1px solid #ebebeb;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: #ffffff;
+  background: #f5f5f5;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .chat-context-picker-fill-angle-icon,
@@ -671,9 +676,9 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-fill-angle-divider {
-  width: 1px;
-  height: 22px;
-  background: #ebebeb;
+  width: 0;
+  height: 16px;
+  background: transparent;
 }
 
 .chat-context-picker-fill-angle-input,
@@ -732,12 +737,16 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   cursor: pointer;
 }
 
-.chat-context-picker-fill-sv-panel:hover,
+.chat-context-picker-fill-sv-panel:hover {
+  box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
+}
+
 .chat-context-picker-fill-value-input:focus,
 .chat-context-picker-fill-triplet-field:focus-within,
 .chat-context-picker-fill-alpha-field:focus-within,
 .chat-context-picker-fill-angle-field:focus-within,
 .chat-context-picker-fill-format-trigger:focus-visible {
+  border-color: rgba(42, 89, 255, 0.5);
   box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
@@ -1002,9 +1011,18 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 .chat-context-picker-fill-alpha-field {
   min-height: 30px;
   padding: 4px 6px;
-  border: 1px solid #ebebeb;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: #ffffff;
+  background: #f5f5f5;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.chat-context-picker-fill-angle-field:hover,
+.chat-context-picker-fill-format-trigger:hover,
+.chat-context-picker-fill-value-input:hover,
+.chat-context-picker-fill-triplet-field:hover,
+.chat-context-picker-fill-alpha-field:hover {
+  background: #eeeeee;
 }
 
 .chat-context-picker-fill-format-trigger {
@@ -1052,8 +1070,8 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 
 .chat-context-picker-fill-triplet-divider {
   width: 1px;
-  height: 22px;
-  background: #ebebeb;
+  height: 14px;
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .chat-context-picker-fill-format-trigger-icon {
@@ -1412,7 +1430,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: #f7f7f7;
+  background: #f5f5f5;
 }
 
 .chat-context-picker-shadow-segmented {
@@ -1421,7 +1439,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: #f7f7f7;
+  background: #f5f5f5;
 }
 
 .chat-context-picker-adjust-segment {
@@ -1528,11 +1546,12 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   display: flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid #ebebeb;
+  padding: 0 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: #ffffff;
+  background: #f5f5f5;
   box-sizing: border-box;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .chat-context-picker-adjust-fill-row {
@@ -1545,10 +1564,11 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   display: flex;
   min-height: 58px;
   padding: 8px 10px;
-  border: 1px solid #ebebeb;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: #ffffff;
+  background: #f5f5f5;
   box-sizing: border-box;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .chat-context-picker-adjust-textarea {
@@ -1568,7 +1588,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-adjust-textarea::placeholder {
-  color: #b4b4b4;
+  color: #a3a3a3;
 }
 
 .chat-context-picker-adjust-fill-prefix {
@@ -1586,11 +1606,12 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   display: flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid #ebebeb;
+  padding: 0 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: #ffffff;
+  background: #f5f5f5;
   box-sizing: border-box;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .chat-context-picker-adjust-input-row-tall {
@@ -1634,37 +1655,41 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 .chat-context-picker-adjust-input-divider {
   flex: 0 0 auto;
   align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 10px;
-  background: #ebebeb;
+  width: 0;
+  height: 14px;
+  margin: 0 4px;
+  background: transparent;
 }
 
 .chat-context-picker-adjust-fill-row .chat-context-picker-adjust-input-divider {
-  height: 18px;
-  margin: 0 12px;
+  width: 1px;
+  height: 14px;
+  margin: 0 8px;
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .chat-context-picker-adjust-fill-row .chat-context-picker-adjust-fill-prefix + .chat-context-picker-adjust-input-divider {
-  margin: 0 12px;
+  width: 0;
+  margin: 0 4px;
+  background: transparent;
 }
 
 .chat-context-picker-shadow-input-divider {
   flex: 0 0 auto;
   align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 12px;
-  background: #ebebeb;
+  width: 0;
+  height: 14px;
+  margin: 0 4px;
+  background: transparent;
 }
 
 .chat-context-picker-fill-input-divider {
   flex: 0 0 auto;
   align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 12px;
-  background: #ebebeb;
+  width: 0;
+  height: 14px;
+  margin: 0 4px;
+  background: transparent;
 }
 
 .chat-context-picker-adjust-inline-input,
@@ -1808,7 +1833,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-adjust-input-suffix-button:hover {
-  background: #f7f7f7;
+  background: rgba(0, 0, 0, 0.06);
 }
 
 .chat-context-picker-adjust-input-suffix-button[data-state="active"] {
@@ -1920,10 +1945,10 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(3, minmax(0, 1fr));
   min-height: 80px;
-  border: 1px solid #ebebeb;
+  border: 1px solid transparent;
   border-radius: 6px;
   overflow: hidden;
-  background: #ffffff;
+  background: #f5f5f5;
 }
 
 .chat-context-picker-adjust-align-cell {
@@ -2102,7 +2127,7 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-adjust-style-input::placeholder {
-  color: #c2c2c2;
+  color: #a3a3a3;
 }
 
 .chat-context-picker-adjust-style-alpha-field {
@@ -2223,47 +2248,47 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 }
 
 .chat-context-picker-adjust-input-row:focus-within {
-  border-color: rgba(42, 89, 255, 0.36);
+  border-color: rgba(42, 89, 255, 0.5);
   box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
 .chat-context-picker-adjust-textarea-row:focus-within {
-  border-color: rgba(42, 89, 255, 0.36);
+  border-color: rgba(42, 89, 255, 0.5);
   box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
 .chat-context-picker-adjust-style-row:focus-within {
-  border-color: #ebebeb;
-  box-shadow: none;
+  border-color: rgba(42, 89, 255, 0.5);
+  box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
 .chat-context-picker-shadow-input-row:focus-within,
 .chat-context-picker-shadow-color-row:focus-within,
 .chat-context-picker-fill-color-row:focus-within {
-  border-color: rgba(42, 89, 255, 0.36);
+  border-color: rgba(42, 89, 255, 0.5);
   box-shadow: 0 0 0 1px rgba(42, 89, 255, 0.12);
 }
 
 .chat-context-picker-adjust-input-row:hover,
 .chat-context-picker-adjust-textarea-row:hover,
 .chat-context-picker-adjust-style-row:hover,
-.chat-context-picker-adjust-align-cell:hover,
-.chat-context-picker-adjust-segment:hover {
-  background: #fbfbfb;
-}
-
 .chat-context-picker-shadow-input-row:hover,
 .chat-context-picker-shadow-color-row:hover,
-.chat-context-picker-fill-color-row:hover,
+.chat-context-picker-fill-color-row:hover {
+  background: #eeeeee;
+}
+
+.chat-context-picker-adjust-align-cell:hover,
+.chat-context-picker-adjust-align-cell[data-state="active"]:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.chat-context-picker-adjust-segment:hover,
 .chat-context-picker-shadow-segment:hover {
-  background: #fbfbfb;
+  background: rgba(255, 255, 255, 0.65);
 }
 
-.chat-context-picker-adjust-align-cell[data-state="active"]:hover,
-.chat-context-picker-adjust-segment[data-state="active"]:hover {
-  background: #ffffff;
-}
-
+.chat-context-picker-adjust-segment[data-state="active"]:hover,
 .chat-context-picker-shadow-segment[data-state="active"]:hover {
   background: #ffffff;
 }
@@ -2961,7 +2986,16 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   .chat-context-picker-shadow-input-row,
   .chat-context-picker-shadow-color-row,
   .chat-context-picker-fill-color-row,
-  .chat-context-picker-adjust-align-grid,
+  .chat-context-picker-adjust-align-grid {
+    background: #252b36;
+    border-color: transparent;
+  }
+
+  .chat-context-picker-prompt-input-shell:focus-within {
+    background: #252b36;
+    border-color: #2a59ff;
+  }
+
   .chat-context-picker-empty-state,
   .chat-context-picker-item {
     background: #1f2530;
@@ -3062,15 +3096,19 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 
   .chat-context-picker-prompt-divider::before,
   .chat-context-picker-prompt-divider::after,
-  .chat-context-picker-fill-angle-divider,
-  .chat-context-picker-fill-triplet-divider,
   .chat-context-picker-adjust-divider,
-  .chat-context-picker-adjust-input-divider,
-  .chat-context-picker-shadow-input-divider,
-  .chat-context-picker-fill-input-divider,
   .chat-context-picker-size-menu-divider {
     background-color: #333a47;
     border-color: #333a47;
+  }
+
+  .chat-context-picker-fill-triplet-divider,
+  .chat-context-picker-adjust-fill-row .chat-context-picker-adjust-input-divider {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .chat-context-picker-adjust-fill-row .chat-context-picker-adjust-fill-prefix + .chat-context-picker-adjust-input-divider {
+    background-color: transparent;
   }
 
   .chat-context-picker-adjust-resource-actions {
@@ -3086,6 +3124,11 @@ input[data-chat-context-picker-number-drag-ready="true"] {
     background: #252b36;
   }
 
+  .chat-context-picker-prompt-input-shell:hover,
+  .chat-context-picker-fill-angle-field:hover,
+  .chat-context-picker-fill-value-input:hover,
+  .chat-context-picker-fill-triplet-field:hover,
+  .chat-context-picker-fill-alpha-field:hover,
   .chat-context-picker-prompt-close:hover,
   .chat-context-picker-adjust-close:hover,
   .chat-context-picker-shadow-close:hover,
@@ -3105,7 +3148,6 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   .chat-context-picker-adjust-input-row:hover,
   .chat-context-picker-adjust-textarea-row:hover,
   .chat-context-picker-adjust-style-row:hover,
-  .chat-context-picker-adjust-align-cell:hover,
   .chat-context-picker-adjust-segment:hover,
   .chat-context-picker-shadow-input-row:hover,
   .chat-context-picker-shadow-color-row:hover,
@@ -3116,10 +3158,14 @@ input[data-chat-context-picker-number-drag-ready="true"] {
     color: #f4f7fb;
   }
 
+  .chat-context-picker-adjust-align-cell:hover,
+  .chat-context-picker-adjust-align-cell[data-state="active"]:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
   .chat-context-picker-fill-segment[data-state="active"],
   .chat-context-picker-adjust-segment[data-state="active"],
   .chat-context-picker-shadow-segment[data-state="active"],
-  .chat-context-picker-adjust-align-cell[data-state="active"]:hover,
   .chat-context-picker-adjust-segment[data-state="active"]:hover,
   .chat-context-picker-shadow-segment[data-state="active"]:hover {
     background: #343c4a;
