@@ -1,6 +1,6 @@
 # Design Cursor 商店物料
 
-本套标志使用蓝色圆角底、白色鼠标指针，以及贝塞尔曲线和控制点。16px 版本简化为指针，方便在浏览器工具栏辨认。
+本套物料使用扩展原版标志，白色鼠标指针位于带四角控制点的浅蓝色选框内。
 
 ## 上传文件
 
@@ -19,12 +19,12 @@
 
 ## 可编辑源文件
 
-- `source/logo.svg`：可缩放的矢量 Logo。
+- `source/logo.svg`：内嵌原版 128px PNG 的标志。
 - `source/*.svg`：各尺寸物料的排版源文件；功能截图以内嵌 PNG 保存，可离线打开。
 - `source/capture-*.png`：当前扩展真实界面的原始捕获。
 - `source/workspace.html`：本地示例网页；其中项目内容为制作截图使用的示例内容。
 
-扩展使用的 16、48、128px 图标位于仓库根目录。本次已替换；在扩展管理页重新加载后生效。
+扩展使用的 16、48、128px 图标位于仓库根目录。在扩展管理页重新加载后生效。
 
 ## 重新生成
 
@@ -34,7 +34,7 @@
 node assets/store/source/generate.cjs
 ```
 
-默认 Chrome 路径为 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，可以通过 `CHROME_EXECUTABLE_PATH` 指定其他路径。脚本只访问本机临时 HTTP 服务，捕获示例页面中运行的当前扩展界面，并覆盖本套生成图片和根目录图标。生成后，从本目录重新打包上传文件：
+默认 Chrome 路径为 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，可以通过 `CHROME_EXECUTABLE_PATH` 指定其他路径。脚本只访问本机临时 HTTP 服务，捕获示例页面中运行的当前扩展界面，并使用根目录的 128px 图标重新生成商店图片。生成后，从本目录重新打包上传文件：
 
 ```sh
 zip -j design-cursor-store-assets.zip store-icon-128.png screenshot-0*-1280x800.png small-promo-440x280.png marquee-promo-1400x560.png
