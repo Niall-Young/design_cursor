@@ -3614,3 +3614,16 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   background-size: 100% 100%;
   z-index: 1;
 }
+
+/* Hide host pseudo-element fill when the user edits/hides a detected ::before / ::after fill */
+[data-chat-context-picker-hide-pseudo~="before"]::before {
+  background: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+[data-chat-context-picker-hide-pseudo~="after"]::after {
+  background: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}

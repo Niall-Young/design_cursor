@@ -33,6 +33,11 @@ const ADJUSTABLE_STYLE_PROPS = [
   "marginLeft",
   "backgroundColor",
   "backgroundImage",
+  "backgroundSize",
+  "backgroundPosition",
+  "backgroundRepeat",
+  "objectFit",
+  "objectPosition",
   "position",
   "borderTopWidth",
   "borderRightWidth",
@@ -125,7 +130,8 @@ const OUTLINE_DATA_ATTRS = [
   "chatContextPickerStroke",
   "chatContextPickerStrokeStyle",
   "chatContextPickerStrokeFallback",
-  "chatContextPickerBorderDash"
+  "chatContextPickerBorderDash",
+  "chatContextPickerHidePseudo"
 ];
 const OUTLINE_CSS_VARS = [
   "--chat-context-picker-stroke-width",
@@ -602,14 +608,98 @@ function formatAlphaPercent(alpha = 1) {
   return `${Math.round(clampAlpha(alpha, 1) * 100)}%`;
 }
 
+const ADJUST_COLOR_PARSE_CACHE = new Map();
+const ADJUST_COLOR_PARSE_CACHE_LIMIT = 256;
+let adjustColorResolverCtx = null;
+
+function createParsedAdjustColor(red, green, blue, alpha = 1) {
+  const r = Math.min(255, Math.max(0, Math.round(red)));
+  const g = Math.min(255, Math.max(0, Math.round(green)));
+  const b = Math.min(255, Math.max(0, Math.round(blue)));
+  const normalizedAlpha = Math.round(clampAlpha(alpha, 1) * 1000) / 1000;
+  const hex = `#${[r, g, b].map((item) => item.toString(16).padStart(2, "0")).join("")}`;
+  const css = normalizedAlpha >= 1 ? hex : `rgba(${r}, ${g}, ${b}, ${normalizedAlpha})`;
+
+  return {
+    css,
+    hex,
+    alpha: normalizedAlpha,
+    label: `${hex.replace(/^#/, "").toUpperCase()} ${formatAlphaPercent(normalizedAlpha)}`
+  };
+}
+
+function parseRgbChannelToken(token) {
+  const normalized = String(token || "").trim();
+  const parsed = Number.parseFloat(normalized);
+  if (!Number.isFinite(parsed)) {
+    return 0;
+  }
+  return normalized.endsWith("%") ? (parsed / 100) * 255 : parsed;
+}
+
+function parseAlphaToken(token, fallback = 1) {
+  if (token == null || token === "") {
+    return fallback;
+  }
+  const normalized = String(token).trim();
+  if (normalized.endsWith("%")) {
+    const percent = Number.parseFloat(normalized);
+    return Number.isFinite(percent) ? clampAlpha(percent / 100, fallback) : fallback;
+  }
+  return clampAlpha(normalized, fallback);
+}
+
+function resolveCssColorViaCanvas(rawValue) {
+  if (!rawValue || typeof document === "undefined") {
+    return null;
+  }
+  if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && !CSS.supports("color", rawValue)) {
+    return null;
+  }
+
+  if (!adjustColorResolverCtx) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    adjustColorResolverCtx = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  if (!adjustColorResolverCtx) {
+    return null;
+  }
+
+  try {
+    adjustColorResolverCtx.clearRect(0, 0, 1, 1);
+    adjustColorResolverCtx.fillStyle = "#000000";
+    adjustColorResolverCtx.fillStyle = rawValue;
+    adjustColorResolverCtx.fillRect(0, 0, 1, 1);
+    const data = adjustColorResolverCtx.getImageData(0, 0, 1, 1).data;
+    const alpha = Math.round((data[3] / 255) * 100) / 100;
+    return createParsedAdjustColor(data[0], data[1], data[2], alpha);
+  } catch {
+    return null;
+  }
+}
+
 function parseAdjustColor(value) {
   if (!value || value === "transparent") {
     return null;
   }
 
   const rawValue = String(value).trim();
+  if (!rawValue) {
+    return null;
+  }
+
   const normalizedValue = rawValue.replace(/\s+/g, "").toLowerCase();
-  if (normalizedValue === "transparent" || normalizedValue === "none") {
+  if (
+    normalizedValue === "transparent" ||
+    normalizedValue === "none" ||
+    normalizedValue === "currentcolor" ||
+    normalizedValue === "inherit" ||
+    normalizedValue === "initial" ||
+    normalizedValue === "unset" ||
+    normalizedValue === "revert"
+  ) {
     return null;
   }
 
@@ -623,33 +713,68 @@ function parseAdjustColor(value) {
     };
   }
 
-  const match = rawValue.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([.\d]+))?\)/i);
-  if (!match) {
-    return null;
+  const hexAlphaMatch = rawValue.match(/^#([\da-fA-F]{4}|[\da-fA-F]{8})$/);
+  if (hexAlphaMatch) {
+    const digits = hexAlphaMatch[1];
+    const expanded = digits.length === 4 ? digits.split("").map((char) => `${char}${char}`).join("") : digits;
+    return createParsedAdjustColor(
+      Number.parseInt(expanded.slice(0, 2), 16),
+      Number.parseInt(expanded.slice(2, 4), 16),
+      Number.parseInt(expanded.slice(4, 6), 16),
+      Number.parseInt(expanded.slice(6, 8), 16) / 255
+    );
   }
 
-  const hex = `#${match
-    .slice(1, 4)
-    .map((item) => Number.parseInt(item, 10).toString(16).padStart(2, "0"))
-    .join("")}`;
-  const alpha = clampAlpha(match[4], 1);
-  const css = alpha >= 1 ? hex : `rgba(${match[1]}, ${match[2]}, ${match[3]}, ${alpha})`;
+  const commaRgbMatch = rawValue.match(
+    /^rgba?\(\s*([.\d]+%?)\s*,\s*([.\d]+%?)\s*,\s*([.\d]+%?)(?:\s*,\s*([.\d]+%?))?\s*\)$/i
+  );
+  if (commaRgbMatch) {
+    return createParsedAdjustColor(
+      parseRgbChannelToken(commaRgbMatch[1]),
+      parseRgbChannelToken(commaRgbMatch[2]),
+      parseRgbChannelToken(commaRgbMatch[3]),
+      parseAlphaToken(commaRgbMatch[4], 1)
+    );
+  }
 
-  return {
-    css,
-    hex,
-    alpha,
-    label: `${hex.replace(/^#/, "").toUpperCase()} ${formatAlphaPercent(alpha)}`
-  };
+  const spaceRgbMatch = rawValue.match(
+    /^rgba?\(\s*([.\d]+%?)\s+([.\d]+%?)\s+([.\d]+%?)(?:\s*\/\s*([.\d]+%?))?\s*\)$/i
+  );
+  if (spaceRgbMatch) {
+    return createParsedAdjustColor(
+      parseRgbChannelToken(spaceRgbMatch[1]),
+      parseRgbChannelToken(spaceRgbMatch[2]),
+      parseRgbChannelToken(spaceRgbMatch[3]),
+      parseAlphaToken(spaceRgbMatch[4], 1)
+    );
+  }
+
+  if (ADJUST_COLOR_PARSE_CACHE.has(rawValue)) {
+    const cached = ADJUST_COLOR_PARSE_CACHE.get(rawValue);
+    return cached ? { ...cached } : null;
+  }
+
+  const resolved = resolveCssColorViaCanvas(rawValue);
+  if (ADJUST_COLOR_PARSE_CACHE.size >= ADJUST_COLOR_PARSE_CACHE_LIMIT) {
+    ADJUST_COLOR_PARSE_CACHE.clear();
+  }
+  ADJUST_COLOR_PARSE_CACHE.set(rawValue, resolved);
+  return resolved ? { ...resolved } : null;
 }
 
 function isDefaultTransparentPaint(value) {
   const normalizedValue = String(value || "").trim().replace(/\s+/g, "").toLowerCase();
-  return (
+  if (
+    !normalizedValue ||
     normalizedValue === "transparent" ||
+    normalizedValue === "none" ||
     normalizedValue === "rgba(0,0,0,0)" ||
     normalizedValue === "rgb(0,0,0,0)"
-  );
+  ) {
+    return true;
+  }
+  const parsed = parseAdjustColor(value);
+  return Boolean(parsed && parsed.alpha <= 0);
 }
 
 function parseAdjustColorInputValue(value) {
@@ -1065,15 +1190,36 @@ function parseLinearGradientConfig(value, fallbackColor = null) {
 
   let angle = 0;
   let startIndex = 0;
-  if (/^-?\d+(?:\.\d+)?deg$/i.test(parts[0] || "")) {
-    angle = clampNumber(parts[0].replace(/deg/i, ""), -360, 360, 0);
+  const firstPart = (parts[0] || "").trim().toLowerCase();
+  if (/^-?\d+(?:\.\d+)?deg$/i.test(firstPart)) {
+    angle = clampNumber(firstPart.replace(/deg/i, ""), -360, 360, 0);
+    startIndex = 1;
+  } else if (/^to\s+/i.test(firstPart) || /^in\s+/i.test(firstPart)) {
+    const directionPart = firstPart.replace(/^in\s+\S+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*/i, "").trim();
+    const directionAngles = {
+      "to top": 0,
+      "to top right": 45,
+      "to right top": 45,
+      "to right": 90,
+      "to bottom right": 135,
+      "to right bottom": 135,
+      "to bottom": 180,
+      "to bottom left": 225,
+      "to left bottom": 225,
+      "to left": 270,
+      "to top left": 315,
+      "to left top": 315
+    };
+    if (directionAngles[directionPart] !== undefined) {
+      angle = directionAngles[directionPart];
+    }
     startIndex = 1;
   }
 
   const stops = parts.slice(startIndex).map((part, index, array) => {
-    const colorMatch = part.match(/(#(?:[\da-fA-F]{3}|[\da-fA-F]{6})\b|rgba?\([^)]*\))/i);
-    const color = colorStringToHsva(colorMatch?.[1] || "", fallback) || cloneHsvaColor(fallback);
-    const positionMatch = part.match(/(-?\d+(?:\.\d+)?)%/);
+    const positionMatch = part.match(/\s+(-?\d+(?:\.\d+)?)%\s*$/);
+    const colorToken = positionMatch ? part.slice(0, positionMatch.index).trim() : part.trim();
+    const color = colorStringToHsva(colorToken, fallback) || cloneHsvaColor(fallback);
     const fallbackPosition = array.length <= 1 ? 0 : (index / (array.length - 1)) * 100;
     return {
       ...cloneHsvaColor(color),
@@ -2203,6 +2349,13 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
   const svgPaint = element instanceof Element && isSvgResourceElement(element)
     ? captureSvgStyleSnapshot(element)
     : [];
+  const fillMedia = element instanceof Element && !isHtmlImageElement(element)
+    ? collectFillMediaSnapshotElements(element).map((img) => ({
+        element: img,
+        visibility: img.style?.visibility || "",
+        hiddenAttr: img.dataset?.chatContextPickerImgFillHidden || ""
+      }))
+    : [];
   const text = textNode?.nodeType === Node.TEXT_NODE
     ? {
         node: textNode,
@@ -2210,7 +2363,7 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
       }
     : null;
 
-  return { self, outlineAttrs, outlineVars, outlineMeta, children, svgPaint, text };
+  return { self, outlineAttrs, outlineVars, outlineMeta, children, svgPaint, fillMedia, text };
 }
 
 function applyAdjustableStyleSnapshot(element, snapshot) {
@@ -2270,6 +2423,22 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
   }
 
   applySvgStyleSnapshot(snapshot.svgPaint, element);
+  if (Array.isArray(snapshot.fillMedia)) {
+    snapshot.fillMedia.forEach((entry) => {
+      const img = entry?.element;
+      if (!(img instanceof Element) || !img.isConnected) {
+        return;
+      }
+      img.style.visibility = entry.visibility || "";
+      if (img.dataset) {
+        if (entry.hiddenAttr) {
+          img.dataset.chatContextPickerImgFillHidden = entry.hiddenAttr;
+        } else {
+          delete img.dataset.chatContextPickerImgFillHidden;
+        }
+      }
+    });
+  }
   if (snapshot.text?.node?.nodeType === Node.TEXT_NODE && snapshot.text.node.isConnected) {
     snapshot.text.node.textContent = snapshot.text.value || "";
   }
@@ -2313,6 +2482,25 @@ function areStyleSnapshotsEqual(a, b) {
   }
 
   if (!areSvgStyleSnapshotsEqual(a?.svgPaint, b?.svgPaint)) {
+    return false;
+  }
+
+  const aFillMedia = Array.isArray(a?.fillMedia) ? a.fillMedia : [];
+  const bFillMedia = Array.isArray(b?.fillMedia) ? b.fillMedia : [];
+  if (aFillMedia.length !== bFillMedia.length) {
+    return false;
+  }
+  if (
+    !aFillMedia.every((entry, index) => {
+      const other = bFillMedia[index];
+      return (
+        other &&
+        entry.element === other.element &&
+        (entry.visibility || "") === (other.visibility || "") &&
+        (entry.hiddenAttr || "") === (other.hiddenAttr || "")
+      );
+    })
+  ) {
     return false;
   }
 
@@ -2570,18 +2758,49 @@ function extractFirstBackgroundImageUrl(backgroundImage) {
   return (match?.[1] || match?.[2] || match?.[3] || "").trim();
 }
 
+function buildCssImageUrl(imageUrl) {
+  const normalized = String(imageUrl || "").trim();
+  if (!normalized) {
+    return "";
+  }
+  return `url("${normalized.replace(/["\\]/g, "\\$&")}")`;
+}
+
 function buildImageFillSwatchCss(backgroundImage) {
   const imageUrl = extractFirstBackgroundImageUrl(backgroundImage);
   if (!imageUrl) {
     return String(backgroundImage || "");
   }
 
-  return `url("${imageUrl.replace(/["\\]/g, "\\$&")}")`;
+  return buildCssImageUrl(imageUrl);
 }
 
-function getAdjustFillInfo(styles, element = null) {
-  if (isSvgResourceElement(element)) {
-    return getSvgPaintFillInfo(styles, element);
+function isHtmlImageElement(element) {
+  return Boolean(element instanceof Element && String(element.tagName || "").toUpperCase() === "IMG");
+}
+
+function getImageElementSourceUrl(img) {
+  if (!isHtmlImageElement(img)) {
+    return "";
+  }
+  const currentSrc = String(img.currentSrc || "").trim();
+  if (currentSrc) {
+    return currentSrc;
+  }
+  const attrSrc = String(img.getAttribute?.("src") || img.src || "").trim();
+  if (!attrSrc) {
+    return "";
+  }
+  try {
+    return new URL(attrSrc, window.location?.href || "https://localhost").href;
+  } catch {
+    return attrSrc;
+  }
+}
+
+function extractCssStyleFillInfo(styles) {
+  if (!styles) {
+    return null;
   }
 
   const backgroundImage = styles.backgroundImage && styles.backgroundImage !== "none" ? styles.backgroundImage : "";
@@ -2615,13 +2834,234 @@ function getAdjustFillInfo(styles, element = null) {
     };
   }
 
+  if (parsedColor) {
+    return {
+      backgroundColor,
+      backgroundColorCss,
+      backgroundImage,
+      backgroundVisible: true,
+      fillType: "color",
+      fillLabel: parsedColor.label
+    };
+  }
+
+  return null;
+}
+
+function findCoveringImageElement(element, { includeHidden = false } = {}) {
+  if (!(element instanceof Element) || isHtmlImageElement(element) || typeof element.querySelectorAll !== "function") {
+    return null;
+  }
+
+  const elRect = element.getBoundingClientRect();
+  if (!elRect || elRect.width <= 0 || elRect.height <= 0) {
+    return null;
+  }
+  const elArea = elRect.width * elRect.height;
+
+  const candidates = [...element.querySelectorAll("img")].slice(0, 12);
+  for (const img of candidates) {
+    if (!isHtmlImageElement(img) || img.closest?.('[data-chat-context-picker-ui="true"]')) {
+      continue;
+    }
+
+    const src = getImageElementSourceUrl(img);
+    if (!src) {
+      continue;
+    }
+
+    const imgStyles = window.getComputedStyle(img);
+    const isHiddenByPicker = img.dataset?.chatContextPickerImgFillHidden === "true";
+    if (imgStyles.display === "none") {
+      continue;
+    }
+    if (!includeHidden && !isHiddenByPicker) {
+      if (imgStyles.visibility === "hidden" || Number.parseFloat(imgStyles.opacity || "1") <= 0) {
+        continue;
+      }
+    }
+    if (isHiddenByPicker && !includeHidden) {
+      continue;
+    }
+
+    const imgRect = img.getBoundingClientRect();
+    if (!imgRect || imgRect.width <= 0 || imgRect.height <= 0) {
+      continue;
+    }
+
+    const overlapLeft = Math.max(elRect.left, imgRect.left);
+    const overlapTop = Math.max(elRect.top, imgRect.top);
+    const overlapRight = Math.min(elRect.right, imgRect.right);
+    const overlapBottom = Math.min(elRect.bottom, imgRect.bottom);
+    const overlapWidth = Math.max(0, overlapRight - overlapLeft);
+    const overlapHeight = Math.max(0, overlapBottom - overlapTop);
+    const widthCoverage = overlapWidth / elRect.width;
+    const heightCoverage = overlapHeight / elRect.height;
+    const areaCoverage = (overlapWidth * overlapHeight) / elArea;
+
+    if (widthCoverage >= 0.85 && heightCoverage >= 0.85 && areaCoverage >= 0.75) {
+      return img;
+    }
+  }
+
+  return null;
+}
+
+function collectFillMediaSnapshotElements(element) {
+  if (!(element instanceof Element) || isHtmlImageElement(element) || typeof element.querySelectorAll !== "function") {
+    return [];
+  }
+
+  const result = [];
+  const seen = new Set();
+  const coveringImg = findCoveringImageElement(element, { includeHidden: true });
+  if (coveringImg) {
+    seen.add(coveringImg);
+    result.push(coveringImg);
+  }
+  element.querySelectorAll('img[data-chat-context-picker-img-fill-hidden="true"]').forEach((img) => {
+    if (!seen.has(img)) {
+      seen.add(img);
+      result.push(img);
+    }
+  });
+  return result;
+}
+
+function getPseudoElementFillInfo(element) {
+  if (!(element instanceof Element)) {
+    return null;
+  }
+
+  const hiddenTokens = new Set(
+    String(element.dataset?.chatContextPickerHidePseudo || "")
+      .split(/\s+/)
+      .filter(Boolean)
+  );
+
+  for (const pseudoName of ["before", "after"]) {
+    if (hiddenTokens.has(pseudoName)) {
+      continue;
+    }
+    if (pseudoName === "before" && element.dataset?.chatContextPickerBorderDash === "true") {
+      continue;
+    }
+    if (pseudoName === "after" && element.dataset?.chatContextPickerStroke === "true") {
+      continue;
+    }
+
+    let pseudoStyles = null;
+    try {
+      pseudoStyles = window.getComputedStyle(element, `::${pseudoName}`);
+    } catch {
+      continue;
+    }
+    if (!pseudoStyles) {
+      continue;
+    }
+
+    const content = String(pseudoStyles.content || "").trim();
+    if (!content || content === "none" || content === "normal") {
+      continue;
+    }
+    if (
+      pseudoStyles.display === "none" ||
+      pseudoStyles.visibility === "hidden" ||
+      Number.parseFloat(pseudoStyles.opacity || "1") <= 0
+    ) {
+      continue;
+    }
+
+    const pseudoFill = extractCssStyleFillInfo(pseudoStyles);
+    if (pseudoFill) {
+      return {
+        ...pseudoFill,
+        fillSource: pseudoName === "before" ? "pseudo-before" : "pseudo-after"
+      };
+    }
+  }
+
+  return null;
+}
+
+function getAdjustFillInfo(styles, element = null) {
+  if (isSvgResourceElement(element)) {
+    return {
+      ...getSvgPaintFillInfo(styles, element),
+      fillSource: "svg"
+    };
+  }
+
+  if (isHtmlImageElement(element)) {
+    const imgSrc = getImageElementSourceUrl(element);
+    const isNativeImageHidden = element.style?.objectPosition === "-99999px -99999px";
+    const ownFill = extractCssStyleFillInfo(styles);
+    if (imgSrc && !isNativeImageHidden) {
+      return {
+        backgroundColor: ownFill?.backgroundColor || "",
+        backgroundColorCss: ownFill?.backgroundColorCss || "",
+        backgroundImage: buildCssImageUrl(imgSrc),
+        backgroundVisible: true,
+        fillType: "image",
+        fillLabel: "图片",
+        fillSource: "img-element"
+      };
+    }
+    if (ownFill) {
+      return {
+        ...ownFill,
+        fillSource: imgSrc ? "img-element" : "self"
+      };
+    }
+    return {
+      backgroundColor: "",
+      backgroundColorCss: "",
+      backgroundImage: "",
+      backgroundVisible: false,
+      fillType: "none",
+      fillLabel: "无填充",
+      fillSource: imgSrc ? "img-element" : "self"
+    };
+  }
+
+  const ownFill = extractCssStyleFillInfo(styles);
+  if (ownFill) {
+    return {
+      ...ownFill,
+      fillSource: "self"
+    };
+  }
+
+  const coveringImg = findCoveringImageElement(element);
+  if (coveringImg) {
+    const imgSrc = getImageElementSourceUrl(coveringImg);
+    if (imgSrc) {
+      return {
+        backgroundColor: "",
+        backgroundColorCss: "",
+        backgroundImage: buildCssImageUrl(imgSrc),
+        backgroundVisible: true,
+        fillType: "image",
+        fillLabel: "图片",
+        fillSource: "child-img",
+        fillMediaElement: coveringImg
+      };
+    }
+  }
+
+  const pseudoFill = getPseudoElementFillInfo(element);
+  if (pseudoFill) {
+    return pseudoFill;
+  }
+
   return {
-    backgroundColor,
-    backgroundColorCss,
-    backgroundImage,
-    backgroundVisible: Boolean(parsedColor),
-    fillType: backgroundColor ? "color" : "none",
-    fillLabel: parsedColor ? parsedColor.label : "无填充"
+    backgroundColor: "",
+    backgroundColorCss: "",
+    backgroundImage: "",
+    backgroundVisible: false,
+    fillType: "none",
+    fillLabel: "无填充",
+    fillSource: "self"
   };
 }
 
@@ -2639,6 +3079,8 @@ function hydrateAdjustLayerState(target, values = null) {
   persistedTarget.adjustFillEnabled = currentValues.backgroundVisible;
   persistedTarget.adjustFillVisible = currentValues.backgroundVisible;
   persistedTarget.adjustFillType = currentValues.fillType || "none";
+  persistedTarget.adjustFillSource = currentValues.fillSource || "self";
+  persistedTarget.adjustFillMediaElement = currentValues.fillMediaElement || null;
   persistedTarget.adjustStoredGap = currentValues.gap;
   persistedTarget.adjustStoredBackgroundColor = currentValues.backgroundColorCss || currentValues.backgroundColor || "";
   persistedTarget.adjustStoredBackgroundHex = currentValues.backgroundColor || "";
@@ -2699,6 +3141,12 @@ function ensureAdjustLayerState(target, values = null) {
   }
   if (!persistedTarget.adjustFillType) {
     persistedTarget.adjustFillType = currentValues.fillType || "none";
+  }
+  if (!persistedTarget.adjustFillSource) {
+    persistedTarget.adjustFillSource = currentValues.fillSource || "self";
+  }
+  if (!persistedTarget.adjustFillMediaElement && currentValues.fillMediaElement) {
+    persistedTarget.adjustFillMediaElement = currentValues.fillMediaElement;
   }
   if (isSvgResourceTarget(persistedTarget)) {
     persistedTarget.adjustSvgPaintProp = currentValues.svgPaintProp || persistedTarget.adjustSvgPaintProp || "fill";
@@ -2873,6 +3321,28 @@ function applySvgPaintLayerState(target) {
   });
 }
 
+function setHostPseudoFillHidden(element, pseudoToken, hidden) {
+  if (!(element instanceof Element) || !element.dataset || !pseudoToken) {
+    return;
+  }
+
+  const tokens = new Set(
+    String(element.dataset.chatContextPickerHidePseudo || "")
+      .split(/\s+/)
+      .filter(Boolean)
+  );
+  if (hidden) {
+    tokens.add(pseudoToken);
+  } else {
+    tokens.delete(pseudoToken);
+  }
+  if (tokens.size) {
+    element.dataset.chatContextPickerHidePseudo = [...tokens].join(" ");
+  } else {
+    delete element.dataset.chatContextPickerHidePseudo;
+  }
+}
+
 function applyFillLayerState(target) {
   const persistedTarget = ensureAdjustLayerState(target);
   if (!persistedTarget) {
@@ -2890,9 +3360,120 @@ function applyFillLayerState(target) {
     return;
   }
 
+  const fillSource = persistedTarget.adjustFillSource || "self";
+  const overlayLayers = (persistedTarget.adjustFillOverlayLayers || [])
+    .filter((layer) => layer?.visible !== false)
+    .map((layer) => {
+      const color = layer?.colorCss || DEFAULT_FILL_CSS;
+      return `linear-gradient(${color}, ${color})`;
+    });
+
+  if (fillSource === "pseudo-before" || fillSource === "pseudo-after") {
+    const pseudoToken = fillSource === "pseudo-before" ? "before" : "after";
+    setHostPseudoFillHidden(element, pseudoToken, true);
+  }
+
+  if (fillSource === "img-element" && isHtmlImageElement(element)) {
+    const showNativeImageOnly =
+      persistedTarget.adjustFillEnabled &&
+      persistedTarget.adjustFillVisible &&
+      persistedTarget.adjustFillType === "image" &&
+      !overlayLayers.length;
+    if (showNativeImageOnly) {
+      element.style.objectFit = "";
+      element.style.objectPosition = "";
+      element.style.backgroundImage = "";
+      element.style.backgroundSize = "";
+      element.style.backgroundPosition = "";
+      element.style.backgroundRepeat = "";
+      syncAssociatedAdjustTargetsFromSource();
+      return;
+    }
+
+    element.style.objectFit = "none";
+    element.style.objectPosition = "-99999px -99999px";
+    if (!persistedTarget.adjustFillEnabled || !persistedTarget.adjustFillVisible) {
+      element.style.backgroundColor = "transparent";
+      element.style.backgroundImage = "none";
+      element.style.backgroundSize = "";
+      element.style.backgroundPosition = "";
+      element.style.backgroundRepeat = "";
+      syncAssociatedAdjustTargetsFromSource();
+      return;
+    }
+
+    if (
+      (persistedTarget.adjustFillType === "gradient" || persistedTarget.adjustFillType === "image") &&
+      persistedTarget.adjustStoredBackgroundImage
+    ) {
+      const layers = [...overlayLayers, persistedTarget.adjustStoredBackgroundImage].filter(Boolean);
+      element.style.backgroundImage = layers.join(", ");
+      if (persistedTarget.adjustFillType === "image") {
+        element.style.backgroundSize = "cover";
+        element.style.backgroundPosition = "center";
+        element.style.backgroundRepeat = "no-repeat";
+      } else {
+        element.style.backgroundSize = "";
+        element.style.backgroundPosition = "";
+        element.style.backgroundRepeat = "";
+      }
+      if (persistedTarget.adjustStoredBackgroundColor) {
+        element.style.backgroundColor = persistedTarget.adjustStoredBackgroundColor;
+      }
+      syncAssociatedAdjustTargetsFromSource();
+      return;
+    }
+
+    element.style.backgroundImage = overlayLayers.length ? overlayLayers.join(", ") : "none";
+    element.style.backgroundSize = "";
+    element.style.backgroundPosition = "";
+    element.style.backgroundRepeat = "";
+    element.style.backgroundColor = persistedTarget.adjustStoredBackgroundColor || DEFAULT_FILL_CSS;
+    syncAssociatedAdjustTargetsFromSource();
+    return;
+  }
+
+  if (fillSource === "child-img") {
+    const mediaImg =
+      isHtmlImageElement(persistedTarget.adjustFillMediaElement) &&
+      persistedTarget.adjustFillMediaElement.isConnected !== false
+        ? persistedTarget.adjustFillMediaElement
+        : findCoveringImageElement(element, { includeHidden: true });
+    if (mediaImg) {
+      persistedTarget.adjustFillMediaElement = mediaImg;
+    }
+
+    const showChildImageOnly =
+      persistedTarget.adjustFillEnabled &&
+      persistedTarget.adjustFillVisible &&
+      persistedTarget.adjustFillType === "image" &&
+      !overlayLayers.length;
+
+    if (showChildImageOnly) {
+      if (mediaImg) {
+        mediaImg.style.visibility = "";
+        delete mediaImg.dataset.chatContextPickerImgFillHidden;
+      }
+      element.style.backgroundImage = "";
+      element.style.backgroundSize = "";
+      element.style.backgroundPosition = "";
+      element.style.backgroundRepeat = "";
+      syncAssociatedAdjustTargetsFromSource();
+      return;
+    }
+
+    if (mediaImg) {
+      mediaImg.style.visibility = "hidden";
+      mediaImg.dataset.chatContextPickerImgFillHidden = "true";
+    }
+  }
+
   if (!persistedTarget.adjustFillEnabled || !persistedTarget.adjustFillVisible) {
     element.style.backgroundColor = "transparent";
     element.style.backgroundImage = "none";
+    element.style.backgroundSize = "";
+    element.style.backgroundPosition = "";
+    element.style.backgroundRepeat = "";
     syncAssociatedAdjustTargetsFromSource();
     return;
   }
@@ -2901,16 +3482,13 @@ function applyFillLayerState(target) {
     (persistedTarget.adjustFillType === "gradient" || persistedTarget.adjustFillType === "image") &&
     persistedTarget.adjustStoredBackgroundImage
   ) {
-    const layers = [
-      ...(persistedTarget.adjustFillOverlayLayers || [])
-        .filter((layer) => layer?.visible !== false)
-        .map((layer) => {
-          const color = layer?.colorCss || DEFAULT_FILL_CSS;
-          return `linear-gradient(${color}, ${color})`;
-        }),
-      persistedTarget.adjustStoredBackgroundImage
-    ].filter(Boolean);
+    const layers = [...overlayLayers, persistedTarget.adjustStoredBackgroundImage].filter(Boolean);
     element.style.backgroundImage = layers.join(", ");
+    if (persistedTarget.adjustFillType === "image" && fillSource === "child-img") {
+      element.style.backgroundSize = "cover";
+      element.style.backgroundPosition = "center";
+      element.style.backgroundRepeat = "no-repeat";
+    }
     if (persistedTarget.adjustStoredBackgroundColor) {
       element.style.backgroundColor = persistedTarget.adjustStoredBackgroundColor;
     }
@@ -2918,13 +3496,10 @@ function applyFillLayerState(target) {
     return;
   }
 
-  const overlayLayers = (persistedTarget.adjustFillOverlayLayers || [])
-    .filter((layer) => layer?.visible !== false)
-    .map((layer) => {
-      const color = layer?.colorCss || DEFAULT_FILL_CSS;
-      return `linear-gradient(${color}, ${color})`;
-  });
   element.style.backgroundImage = overlayLayers.length ? overlayLayers.join(", ") : "none";
+  element.style.backgroundSize = "";
+  element.style.backgroundPosition = "";
+  element.style.backgroundRepeat = "";
   element.style.backgroundColor = persistedTarget.adjustStoredBackgroundColor || DEFAULT_FILL_CSS;
   syncAssociatedAdjustTargetsFromSource();
 }
@@ -4089,6 +4664,8 @@ function getAdjustValues(target) {
     backgroundVisible: fillInfo.backgroundVisible,
     fillType: fillInfo.fillType,
     fillLabel: fillInfo.fillLabel,
+    fillSource: fillInfo.fillSource || "self",
+    fillMediaElement: fillInfo.fillMediaElement || null,
     svgPaintProp: fillInfo.svgPaintProp || "fill",
     borderRadius: borderRadiusUniform
       ? borderRadiusCorners.topLeft
