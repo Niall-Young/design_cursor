@@ -249,7 +249,7 @@ function toggleSelectionWithDirectEditor(target, mode) {
   }
 
   const associatedCount =
-    mode === "adjust" && state.associationMode && isElementTarget(target)
+    mode === "adjust" && state.associationMode && isAssociableTarget(target)
       ? getAssociatedElementTargets(target).length
       : 0;
   const persistedTarget =

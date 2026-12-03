@@ -2543,13 +2543,16 @@ function getCurrentAdjustStyleElements(primaryElement = null) {
 
   addElement(sourceElement);
 
-  if (!state.associationMode || !isElementTarget(sourceTarget)) {
+  const canAssociate = (target) =>
+    typeof isAssociableTarget === "function" ? isAssociableTarget(target) : isElementTarget(target);
+
+  if (!state.associationMode || !canAssociate(sourceTarget)) {
     return elements;
   }
 
   const realSourceElement = getTargetElement(sourceTarget);
   state.selectedTargets
-    .filter(isElementTarget)
+    .filter(canAssociate)
     .forEach((target) => {
       const element = getTargetElement(target);
       if (element === realSourceElement || !isAssociatedElementTargetForSource(sourceTarget, target)) {
@@ -2620,7 +2623,10 @@ function captureCurrentAdjustStyleBaseline(primaryElement = null) {
 }
 
 function syncAssociatedAdjustTargetsFromSource() {
-  if (!state.associationMode || !isElementTarget(state.adjustTarget)) {
+  const canAssociate = (target) =>
+    typeof isAssociableTarget === "function" ? isAssociableTarget(target) : isElementTarget(target);
+
+  if (!state.associationMode || !canAssociate(state.adjustTarget)) {
     return;
   }
 
@@ -2632,9 +2638,10 @@ function syncAssociatedAdjustTargetsFromSource() {
   }
 
   const sourceSnapshot = captureAdjustableStyleSnapshot(sourceElement);
+  const isSourceTextTarget = isTextAdjustTarget(sourceTarget);
   const promptText = sourceTarget.adjustPromptText || "";
   state.selectedTargets
-    .filter(isElementTarget)
+    .filter(canAssociate)
     .forEach((target) => {
       const element = getTargetElement(target);
       if (element === realSourceElement || !isAssociatedElementTargetForSource(sourceTarget, target)) {
@@ -2642,7 +2649,8 @@ function syncAssociatedAdjustTargetsFromSource() {
       }
 
       applyAdjustableStyleSnapshot(element, sourceSnapshot);
-      target.adjustPromptText = promptText;
+      target.adjustPromptText =
+        isSourceTextTarget && isTextAdjustTarget(target) ? getAdjustPromptText(target) : promptText;
       target.adjustPreserveSelection = true;
       const rect = mergeRects(getTargetClientRects(target));
       if (rect) {
@@ -6410,7 +6418,7 @@ function syncAdjustResourceMode(target) {
     state.adjustControls.title.textContent = isResourceTarget ? "调整 SVG" : isTextTarget ? "调整文字" : "调整样式";
   }
   if (state.adjustControls.associationRow) {
-    state.adjustControls.associationRow.hidden = isTextTarget;
+    state.adjustControls.associationRow.hidden = false;
   }
   if (state.adjustControls.textSection) {
     state.adjustControls.textSection.hidden = !isTextTarget || isResourceTarget;
@@ -7218,7 +7226,9 @@ function applyAdjustGapMode(mode, { commit = false } = {}) {
   }
 
   refreshAdjustPromptText(state.adjustTarget);
-  syncAssociatedAdjustTargetsFromSource();
+  if (prop !== "textContent") {
+    syncAssociatedAdjustTargetsFromSource();
+  }
   syncAdjustPopoverFromTarget(state.adjustTarget);
   renderSelectionAndHighlights();
 
@@ -7321,7 +7331,9 @@ function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
   }
 
   refreshAdjustPromptText(state.adjustTarget);
-  syncAssociatedAdjustTargetsFromSource();
+  if (prop !== "textContent") {
+    syncAssociatedAdjustTargetsFromSource();
+  }
   if (sync) {
     syncSizeMenuFromTarget(state.adjustTarget);
     syncAdjustPopoverFromTarget(state.adjustTarget);
@@ -7991,7 +8003,9 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
   }
 
   refreshAdjustPromptText(state.adjustTarget);
-  syncAssociatedAdjustTargetsFromSource();
+  if (prop !== "textContent") {
+    syncAssociatedAdjustTargetsFromSource();
+  }
   syncAdjustPopoverFromTarget(state.adjustTarget);
   renderSelectionAndHighlights();
 
@@ -8038,7 +8052,9 @@ function applyAdjustSizeLimit(limitKey, rawValue, { commit = false, sync = true,
   }
 
   refreshAdjustPromptText(state.adjustTarget);
-  syncAssociatedAdjustTargetsFromSource();
+  if (prop !== "textContent") {
+    syncAssociatedAdjustTargetsFromSource();
+  }
   if (sync) {
     syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
     syncSizeMenuFromTarget(state.adjustTarget);
@@ -8341,7 +8357,9 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true, force
   }
 
   refreshAdjustPromptText(state.adjustTarget);
-  syncAssociatedAdjustTargetsFromSource();
+  if (prop !== "textContent") {
+    syncAssociatedAdjustTargetsFromSource();
+  }
   if (sync) {
     syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
   }

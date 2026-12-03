@@ -29,19 +29,42 @@ function syncAssociationModeControl() {
   toggle.setAttribute("aria-checked", state.associationMode ? "true" : "false");
 }
 
-function getAssociationClassSignature(element) {
+function getAssociationClassList(element) {
   if (!(element instanceof Element)) {
-    return "";
+    return [];
   }
 
   return [...element.classList]
     .filter((className) => !className.startsWith("chat-context-picker-"))
-    .sort()
-    .join(".");
+    .sort();
+}
+
+function getAssociationClassSignature(element) {
+  return getAssociationClassList(element).join(".");
+}
+
+function areAssociationClassesShared(sourceClasses, candidateClasses) {
+  if (!sourceClasses.length || !candidateClasses.length) {
+    return false;
+  }
+
+  const candidateSet = new Set(candidateClasses);
+  let sharedCount = 0;
+  sourceClasses.forEach((className) => {
+    if (candidateSet.has(className)) {
+      sharedCount += 1;
+    }
+  });
+  if (!sharedCount) {
+    return false;
+  }
+
+  const unionCount = sourceClasses.length + candidateClasses.length - sharedCount;
+  return sharedCount / Math.max(unionCount, 1) >= 0.5;
 }
 
 function getAssociationChildSignature(element) {
-  if (!(element instanceof Element)) {
+  if (!(element instanceof Element) || isSvgResourceElement(element)) {
     return "";
   }
 
@@ -61,15 +84,26 @@ function getAssociationChildSignature(element) {
 
 function getAssociationProfile(element) {
   const styles = window.getComputedStyle(element);
+  const tag = element.tagName.toLowerCase();
+  const classList = getAssociationClassList(element);
+  const childSignature = getAssociationChildSignature(element);
+  const isSvg = isSvgResourceElement(element);
+  const hasVisibleElementChildren = !isSvg && Boolean(childSignature);
+  const hasText = !isSvg && Boolean(String(element.textContent || "").trim());
+
   return {
-    tag: element.tagName.toLowerCase(),
-    classes: getAssociationClassSignature(element),
-    childSignature: getAssociationChildSignature(element),
+    tag,
+    classList,
+    classes: classList.join("."),
+    childSignature,
+    isLeaf: isSvg || !hasVisibleElementChildren,
+    hasText,
     role: element.getAttribute("role") || "",
-    ariaLabel: element.getAttribute("aria-label") ? "labeled" : "",
     display: styles.display,
     flexDirection: styles.flexDirection || "",
     gridTemplateColumns: styles.gridTemplateColumns || "",
+    fontSize: styles.fontSize || "",
+    fontWeight: styles.fontWeight || "",
     position: styles.position || "",
     rect: element.getBoundingClientRect()
   };
@@ -102,6 +136,26 @@ function areAssociationBoxesCompatible(sourceProfile, candidateProfile) {
   );
 }
 
+function areAssociationHeightsCompatible(sourceProfile, candidateProfile) {
+  const sourceRect = sourceProfile.rect;
+  const candidateRect = candidateProfile.rect;
+  if (sourceRect.height <= 0 || candidateRect.height <= 0) {
+    return false;
+  }
+
+  return areAssociationNumbersClose(sourceRect.height, candidateRect.height, 0.25, 8);
+}
+
+function areAssociationWidthsCompatible(sourceProfile, candidateProfile) {
+  const sourceRect = sourceProfile.rect;
+  const candidateRect = candidateProfile.rect;
+  if (sourceRect.width <= 0 || candidateRect.width <= 0) {
+    return false;
+  }
+
+  return areAssociationNumbersClose(sourceRect.width, candidateRect.width, 0.18, 12);
+}
+
 function areAssociationElementsCompatible(sourceElement, candidateElement, options = {}) {
   const requireSameParent = options.requireSameParent !== false;
   const allowStructuralMatch = options.allowStructuralMatch === true;
@@ -130,29 +184,48 @@ function areAssociationElementsCompatible(sourceElement, candidateElement, optio
   const classMatch =
     Boolean(sourceProfile.classes || candidateProfile.classes) &&
     sourceProfile.classes === candidateProfile.classes;
+  const sharedClassMatch =
+    !classMatch && areAssociationClassesShared(sourceProfile.classList, candidateProfile.classList);
   const noClassMatch = !sourceProfile.classes && !candidateProfile.classes;
   const childSignatureMatch =
     Boolean(sourceProfile.childSignature || candidateProfile.childSignature) &&
     sourceProfile.childSignature === candidateProfile.childSignature;
-  const roleMatch =
-    sourceProfile.role === candidateProfile.role &&
-    sourceProfile.ariaLabel === candidateProfile.ariaLabel;
+  const bothLeafMatch = sourceProfile.isLeaf && candidateProfile.isLeaf;
+  const typographyMatch =
+    bothLeafMatch &&
+    sourceProfile.hasText &&
+    candidateProfile.hasText &&
+    Boolean(sourceProfile.fontSize) &&
+    sourceProfile.fontSize === candidateProfile.fontSize &&
+    sourceProfile.fontWeight === candidateProfile.fontWeight;
+  const roleMatch = sourceProfile.role === candidateProfile.role;
   const layoutMatch =
     sourceProfile.display === candidateProfile.display &&
     sourceProfile.flexDirection === candidateProfile.flexDirection &&
     sourceProfile.gridTemplateColumns === candidateProfile.gridTemplateColumns;
   const boxMatch = areAssociationBoxesCompatible(sourceProfile, candidateProfile);
+  const heightMatch = !boxMatch && bothLeafMatch && areAssociationHeightsCompatible(sourceProfile, candidateProfile);
+  const widthMatch = !boxMatch && !bothLeafMatch && areAssociationWidthsCompatible(sourceProfile, candidateProfile);
 
   let score = 0;
   if (classMatch) score += 3;
+  if (sharedClassMatch) score += 2;
   if (noClassMatch) score += 1;
   if (childSignatureMatch) score += 2;
+  if (bothLeafMatch) score += 1;
+  if (typographyMatch) score += 1;
   if (roleMatch) score += 1;
   if (layoutMatch) score += 1;
   if (boxMatch) score += 2;
+  if (heightMatch) score += 1;
+  if (widthMatch) score += 1;
   if (allowStructuralMatch) score += 2;
 
-  return score >= 5 || (classMatch && boxMatch) || (childSignatureMatch && layoutMatch && boxMatch);
+  return (
+    score >= 5 ||
+    (classMatch && (boxMatch || heightMatch || typographyMatch)) ||
+    (childSignatureMatch && layoutMatch && boxMatch)
+  );
 }
 
 function areAssociatedElements(sourceElement, candidateElement) {
@@ -164,6 +237,54 @@ function areAssociatedDescendantElements(sourceElement, candidateElement) {
     requireSameParent: false,
     allowStructuralMatch: true
   });
+}
+
+function isAssociableTarget(target) {
+  if (!target) {
+    return false;
+  }
+
+  if (isElementTarget(target)) {
+    return target.element instanceof Element;
+  }
+
+  if (target.kind === "text") {
+    return target.node?.nodeType === Node.TEXT_NODE && target.parentElement instanceof Element;
+  }
+
+  return false;
+}
+
+function getMeaningfulDirectTextNodes(element) {
+  if (!(element instanceof Element)) {
+    return [];
+  }
+
+  return [...element.childNodes].filter((node) => hasMeaningfulText(node));
+}
+
+function getAssociatedTextNodeForElement(sourceTarget, candidateElement) {
+  if (sourceTarget?.kind !== "text" || !(candidateElement instanceof Element)) {
+    return null;
+  }
+
+  const sourceParent = getTargetElement(sourceTarget);
+  if (candidateElement === sourceParent && hasMeaningfulText(sourceTarget.node)) {
+    return sourceTarget.node;
+  }
+
+  const sourceTextNodes = getMeaningfulDirectTextNodes(sourceParent);
+  const sourceIndex = sourceTextNodes.indexOf(sourceTarget.node);
+  const candidateTextNodes = getMeaningfulDirectTextNodes(candidateElement);
+  if (!candidateTextNodes.length) {
+    return null;
+  }
+
+  if (sourceIndex >= 0 && candidateTextNodes[sourceIndex]) {
+    return candidateTextNodes[sourceIndex];
+  }
+
+  return candidateTextNodes[0] || null;
 }
 
 function getDirectAssociatedElementTargetsForElement(sourceElement) {
@@ -219,6 +340,31 @@ function getDescendantByElementPath(root, path) {
   return current;
 }
 
+function findFallbackAssociatedDescendant(ancestor, associatedAncestor, sourceElement) {
+  if (
+    !(ancestor instanceof Element) ||
+    !(associatedAncestor instanceof Element) ||
+    !(sourceElement instanceof Element) ||
+    typeof ancestor.querySelectorAll !== "function" ||
+    typeof associatedAncestor.querySelectorAll !== "function"
+  ) {
+    return null;
+  }
+
+  const tag = sourceElement.tagName.toLowerCase();
+  const sourceMatches = [...ancestor.querySelectorAll(tag)].filter(
+    (el) => el === sourceElement || (isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el))
+  );
+  if (sourceMatches.length !== 1) {
+    return null;
+  }
+
+  const candidateMatches = [...associatedAncestor.querySelectorAll(tag)].filter(
+    (el) => isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el)
+  );
+  return candidateMatches.length === 1 ? candidateMatches[0] : null;
+}
+
 function getAssociatedDescendantElementTargets(sourceElement) {
   if (!(sourceElement instanceof Element)) {
     return [];
@@ -227,18 +373,30 @@ function getAssociatedDescendantElementTargets(sourceElement) {
   let ancestor = getSelectableParent(sourceElement);
   let depth = 0;
 
-  while (ancestor instanceof Element && depth < 5) {
+  while (ancestor instanceof Element && depth < 6) {
     const path = getElementPathWithinAncestor(ancestor, sourceElement);
     const ancestorTargets = path.length ? getDirectAssociatedElementTargetsForElement(ancestor) : [];
 
     if (ancestorTargets.length > 1) {
       const descendantTargets = ancestorTargets
         .map((target) => getTargetElement(target))
-        .map((associatedAncestor) =>
-          associatedAncestor === ancestor
-            ? sourceElement
-            : getDescendantByElementPath(associatedAncestor, path)
-        )
+        .map((associatedAncestor) => {
+          if (associatedAncestor === ancestor) {
+            return sourceElement;
+          }
+
+          const byPath = getDescendantByElementPath(associatedAncestor, path);
+          if (
+            byPath instanceof Element &&
+            isSelectableElement(byPath) &&
+            hasVisibleBox(byPath) &&
+            areAssociatedDescendantElements(sourceElement, byPath)
+          ) {
+            return byPath;
+          }
+
+          return findFallbackAssociatedDescendant(ancestor, associatedAncestor, sourceElement);
+        })
         .filter((candidate) => {
           if (candidate === sourceElement) {
             return true;
@@ -266,15 +424,36 @@ function getAssociatedDescendantElementTargets(sourceElement) {
 }
 
 function getAssociationPrimaryTarget(target) {
-  if (!isElementTarget(target)) {
+  if (!isAssociableTarget(target)) {
     return target;
   }
 
   return target;
 }
 
+function mapAssociatedElementTargetsToTargetKind(primaryTarget, elementTargets) {
+  if (primaryTarget?.kind !== "text") {
+    return elementTargets;
+  }
+
+  const sourceElement = getTargetElement(primaryTarget);
+  const textTargets = elementTargets
+    .map((item) => getTargetElement(item))
+    .map((element) => {
+      if (element === sourceElement) {
+        return primaryTarget;
+      }
+      const textNode = getAssociatedTextNodeForElement(primaryTarget, element);
+      return textNode ? createTextTarget(textNode) : null;
+    })
+    .filter(Boolean);
+
+  const merged = mergeTargetsByIdentity(textTargets);
+  return merged.length ? merged : [primaryTarget];
+}
+
 function getAssociatedElementTargets(target) {
-  if (!isElementTarget(target)) {
+  if (!isAssociableTarget(target)) {
     return target ? [target] : [];
   }
 
@@ -282,15 +461,19 @@ function getAssociatedElementTargets(target) {
   const sourceElement = getTargetElement(primaryTarget);
   const directTargets = getDirectAssociatedElementTargetsForElement(sourceElement);
   if (directTargets.length > 1) {
-    return directTargets;
+    return mapAssociatedElementTargetsToTargetKind(primaryTarget, directTargets);
   }
 
   const descendantTargets = getAssociatedDescendantElementTargets(sourceElement);
-  return descendantTargets.length ? descendantTargets : [primaryTarget];
+  if (descendantTargets.length > 1) {
+    return mapAssociatedElementTargetsToTargetKind(primaryTarget, descendantTargets);
+  }
+
+  return [primaryTarget];
 }
 
 function isAssociatedElementTargetForSource(sourceTarget, candidateTarget) {
-  if (!isElementTarget(sourceTarget) || !isElementTarget(candidateTarget)) {
+  if (!isAssociableTarget(sourceTarget) || !isAssociableTarget(candidateTarget)) {
     return false;
   }
 
@@ -345,7 +528,7 @@ function addTargetSelectionBatch(targets, preferredTarget = targets?.[0] || null
 }
 
 function addAssociatedTargetSelection(target) {
-  if (!state.associationMode || !isElementTarget(target)) {
+  if (!state.associationMode || !isAssociableTarget(target)) {
     return addTargetSelection(target);
   }
 
@@ -360,7 +543,7 @@ function addAssociatedTargetSelection(target) {
 }
 
 function expandAssociationForAdjustTarget() {
-  if (!state.associationMode || !isElementTarget(state.adjustTarget)) {
+  if (!state.associationMode || !isAssociableTarget(state.adjustTarget)) {
     return 0;
   }
 
