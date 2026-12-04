@@ -1,6 +1,6 @@
 // Bootstrap shared state plus the icon and mode registries used across the picker.
 window.__chatContextPickerLoaded = true;
-window.__chatContextPickerVersion = "2.2.3";
+window.__chatContextPickerVersion = "1.0.0";
 
 const state = {
   active: false,

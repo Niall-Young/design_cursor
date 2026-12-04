@@ -1,4 +1,4 @@
-const CHAT_CONTEXT_PICKER_VERSION = "2.0.2-no-hover-mirror";
+const CHAT_CONTEXT_PICKER_VERSION = "1.0.0";
 const CONTENT_SCRIPTS = [
   "content/00-bootstrap.js",
   "content/10-ui.js",
