@@ -79,6 +79,7 @@ const state = {
   adjustLayerIdCounter: 0,
   hoveredNumberInput: null,
   altKeyPressed: false,
+  layoutDeepSelectKeyPressed: false,
   numberDragSession: null,
   numberDragReadyInput: null,
   numberDragReadyOverlay: null,

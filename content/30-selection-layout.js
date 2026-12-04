@@ -601,12 +601,26 @@ function toggleAssociationMode() {
   setAssociationMode(!state.associationMode);
 }
 
-function findSelectedLayoutTargetForNode(node) {
+function compareNestedLayoutTargets(a, b) {
+  if (a.target.element !== b.target.element) {
+    if (a.target.element.contains(b.target.element)) {
+      return -1;
+    }
+    if (b.target.element.contains(a.target.element)) {
+      return 1;
+    }
+  }
+
+  return b.area - a.area;
+}
+
+function findSelectedLayoutTargetForNode(node, options = {}) {
   const element = resolveElementTarget(node);
   if (!(element instanceof Element)) {
     return null;
   }
 
+  const deepSelect = Boolean(options.deepSelect);
   const matches = state.selectedTargets
     .filter(isElementTarget)
     .filter((target) => target.element === element || target.element.contains(element))
@@ -615,9 +629,26 @@ function findSelectedLayoutTargetForNode(node) {
       return rect ? { target, area: rect.width * rect.height } : null;
     })
     .filter(Boolean)
-    .sort((a, b) => a.area - b.area);
+    .sort(compareNestedLayoutTargets);
 
-  return matches[0]?.target || null;
+  if (!matches.length) {
+    return null;
+  }
+
+  if (!deepSelect) {
+    return matches[0].target;
+  }
+
+  if (matches.length > 1) {
+    return matches[matches.length - 1].target;
+  }
+
+  const onlyTarget = matches[0].target;
+  if (onlyTarget.element !== element) {
+    return null;
+  }
+
+  return onlyTarget;
 }
 
 function isToolbarElement(node) {
@@ -820,9 +851,14 @@ function drawHighlight(target, variant) {
     }
 
     const inflated = inflateRect(rect, 1);
+    const isHoveredSelected =
+      state.active &&
+      !state.dragSession &&
+      isSameTarget(state.hoveredSelectedTarget, target);
     const overlay = document.createElement("div");
-    overlay.className =
-      "chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout";
+    overlay.className = isHoveredSelected
+      ? "chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout chat-context-picker-overlay-selected-layout-active"
+      : "chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout";
     overlay.style.left = `${inflated.left}px`;
     overlay.style.top = `${inflated.top}px`;
     overlay.style.width = `${inflated.width}px`;
