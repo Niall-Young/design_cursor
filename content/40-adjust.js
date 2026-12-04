@@ -2832,6 +2832,33 @@ function captureCurrentAdjustStyleBaseline(primaryElement = null) {
   return captureAdjustableStyleGroupSnapshot(getCurrentAdjustStyleElements(primaryElement), state.adjustTarget);
 }
 
+function syncAssociatedTextTargetLayerStates(sourceTarget, target) {
+  if (!sourceTarget || !target) {
+    return;
+  }
+  const persistedSource = ensureAdjustLayerState(sourceTarget);
+  const persistedTarget = ensureAdjustLayerState(target);
+  if (!persistedSource || !persistedTarget) {
+    return;
+  }
+
+  persistedTarget.adjustFillEnabled = persistedSource.adjustFillEnabled === true;
+  persistedTarget.adjustFillVisible = persistedSource.adjustFillVisible !== false;
+  persistedTarget.adjustFillType = persistedSource.adjustFillType || "none";
+  persistedTarget.adjustStoredBackgroundColor = persistedSource.adjustStoredBackgroundColor || "";
+  persistedTarget.adjustStoredBackgroundHex = persistedSource.adjustStoredBackgroundHex || "";
+  persistedTarget.adjustStoredBackgroundImage = persistedSource.adjustStoredBackgroundImage || "";
+  persistedTarget.adjustFillOverlayLayers = (persistedSource.adjustFillOverlayLayers || []).map((layer) =>
+    cloneFillOverlayLayer(layer)
+  );
+  persistedTarget.adjustAddedOuterShadowLayers = (persistedSource.adjustAddedOuterShadowLayers || []).map((layer) =>
+    cloneShadowLayer(layer)
+  );
+  if (persistedSource.adjustSizeInputModes) {
+    persistedTarget.adjustSizeInputModes = { ...persistedSource.adjustSizeInputModes };
+  }
+}
+
 function syncAssociatedAdjustTargetsFromSource() {
   const canAssociate = (target) =>
     typeof isAssociableTarget === "function" ? isAssociableTarget(target) : isElementTarget(target);
@@ -2858,9 +2885,15 @@ function syncAssociatedAdjustTargetsFromSource() {
         return;
       }
 
+      const syncAsTextTarget = isSourceTextTarget && isTextAdjustTarget(target);
+      if (syncAsTextTarget && (!target.adjustShadowPromptBaseline || !target.adjustFillPromptBaseline)) {
+        setAdjustPromptBaselines(target);
+      }
       applyAdjustableStyleSnapshot(element, sourceSnapshot);
-      target.adjustPromptText =
-        isSourceTextTarget && isTextAdjustTarget(target) ? getAdjustPromptText(target) : promptText;
+      if (syncAsTextTarget) {
+        syncAssociatedTextTargetLayerStates(sourceTarget, target);
+      }
+      target.adjustPromptText = syncAsTextTarget ? getAdjustPromptText(target) : promptText;
       target.adjustPreserveSelection = true;
       const rect = mergeRects(getTargetClientRects(target));
       if (rect) {
@@ -5567,6 +5600,7 @@ function captureAdjustFillPromptState(target) {
     baseEnabled: persistedTarget.adjustFillEnabled === true,
     baseVisible: persistedTarget.adjustFillVisible !== false,
     fillType: persistedTarget.adjustFillType || "none",
+    fillSource: persistedTarget.adjustFillSource || "self",
     backgroundColor: persistedTarget.adjustStoredBackgroundColor || "",
     backgroundHex: persistedTarget.adjustStoredBackgroundHex || "",
     backgroundImage: persistedTarget.adjustStoredBackgroundImage || "",
@@ -5666,13 +5700,40 @@ function isSameShadowConfig(first, second) {
   );
 }
 
+function getAdjustFillSourceHint(fillSource) {
+  if (fillSource === "pseudo-before") {
+    return "原填充来自 ::before 伪元素，源码中需同步调整或移除该伪元素背景";
+  }
+  if (fillSource === "pseudo-after") {
+    return "原填充来自 ::after 伪元素，源码中需同步调整或移除该伪元素背景";
+  }
+  if (fillSource === "img-element") {
+    return "原填充来自 <img> 元素本身，源码中需同步处理该图片节点";
+  }
+  if (fillSource === "child-img") {
+    return "原填充来自内部铺满子 <img>，源码中需同步处理该图片节点";
+  }
+  return "";
+}
+
+function formatAdjustSizeAxisPrompt(value, mode, prop) {
+  if (mode === "hug") {
+    return `${value}px（Hug，适应内容，fit-content）`;
+  }
+  if (mode === "fill") {
+    const cssHint = prop === "height" ? "height: 100% / flex: 1" : "width: 100% / flex: 1";
+    return `${value}px（Fill，撑满容器，${cssHint}）`;
+  }
+  return `${value}px`;
+}
+
 function describeAdjustBaseFill(fillState) {
   if (!fillState?.baseEnabled) {
     return "无填充";
   }
 
   if (fillState.fillType === "gradient" && fillState.backgroundImage) {
-    return "线性渐变";
+    return `线性渐变（${fillState.backgroundImage}）`;
   }
 
   if (fillState.fillType === "image" && fillState.backgroundImage) {
@@ -5849,6 +5910,9 @@ function buildAdjustFillOperationLogs(target) {
   currentOverlays.forEach((layer, index) => {
     if (!baselineById.has(layer.id)) {
       operations.push(`新增第 ${index + 1} 个叠加填充层：${describeAdjustFillOverlayLayer(layer)}`);
+      if (layer.visible === false) {
+        operations.push(`隐藏第 ${index + 1} 个叠加填充层`);
+      }
       return;
     }
 
@@ -5865,6 +5929,11 @@ function buildAdjustFillOperationLogs(target) {
       operations.push(`将第 ${index + 1} 个叠加填充层改为 ${describeAdjustFillOverlayLayer(layer)}`);
     }
   });
+
+  const fillSourceHint = getAdjustFillSourceHint(baseline.fillSource || current.fillSource);
+  if (operations.length && fillSourceHint) {
+    operations.push(fillSourceHint);
+  }
 
   return operations;
 }
@@ -5969,6 +6038,8 @@ function getAdjustPromptText(target) {
   const strokeOperations = isTextTarget || isResourceTarget ? [] : buildAdjustOutlineOperationLogs(persistedTarget, "stroke");
   const shadowOperations = buildAdjustShadowOperationLogs(persistedTarget);
   const sizeConstraintText = getAdjustSizeConstraintText(values);
+  const widthPrompt = formatAdjustSizeAxisPrompt(values.width, values.widthMode, "width");
+  const heightPrompt = formatAdjustSizeAxisPrompt(values.height, values.heightMode, "height");
   const textAlignLabel =
     {
       left: "左对齐",
@@ -5984,13 +6055,13 @@ function getAdjustPromptText(target) {
     }
     lines.push(
       `文字：文案「${formatAdjustTextPreview(values.textContent)}」，字号 ${values.fontSize}px，字重 ${values.fontWeight}，行高 ${values.lineHeight}px，${textAlignLabel}，文字颜色 ${formatAdjustColorValue(values.textColorCss || values.textColor)}。`,
-      `布局：尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
+      `布局：尺寸 ${widthPrompt} × ${heightPrompt}${sizeConstraintText}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
     );
   } else if (isResourceTarget) {
-    lines.push(`尺寸：${values.width}px × ${values.height}px${sizeConstraintText}。`);
+    lines.push(`尺寸：${widthPrompt} × ${heightPrompt}${sizeConstraintText}。`);
   } else {
     lines.push(
-      `布局：${directionLabel}，尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，对齐 ${verticalLabel}${horizontalLabel}，间距 ${spacingLabel}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
+      `布局：${directionLabel}，尺寸 ${widthPrompt} × ${heightPrompt}${sizeConstraintText}，对齐 ${verticalLabel}${horizontalLabel}，间距 ${spacingLabel}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
     );
     if (itemSpacingsPromptLine) {
       lines.push(itemSpacingsPromptLine);
