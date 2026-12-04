@@ -280,7 +280,9 @@ function setPopupFreezeActive(active, { autoSwitchToEditMode = false, shouldNoti
       showToast(autoSwitchToEditMode ? `已冻结弹出层并切回${MODE_LABELS[state.selectionMode] || "编辑模式"}（Alt+F 解除）` : "已冻结当前弹出层（Alt+F 解除）");
     }
   } else {
-    POPUP_FREEZE_BLOCKED_EVENTS.forEach((ev) => window[toggleListener](ev, handlePopupFreezeEvent, true));
+    if (!state.popupEditGuard) {
+      POPUP_FREEZE_BLOCKED_EVENTS.forEach((ev) => window[toggleListener](ev, handlePopupFreezeEvent, true));
+    }
     state.frozenPopupEntries.forEach(unpinPopupElementEntry);
     state.frozenPopupEntries = [];
     syncPopupFreezeButton();
@@ -1037,6 +1039,12 @@ function cloneTarget(target) {
   const snap = target.persistedSnapshot;
   return {
     ...target,
+    layoutOperations: Array.isArray(target.layoutOperations) ? target.layoutOperations.map((op) => ({ ...op })) : target.layoutOperations,
+    adjustFillOverlayLayers: Array.isArray(target.adjustFillOverlayLayers) ? target.adjustFillOverlayLayers.map((l) => ({ ...l })) : target.adjustFillOverlayLayers,
+    adjustAddedOuterShadowLayers: Array.isArray(target.adjustAddedOuterShadowLayers) ? target.adjustAddedOuterShadowLayers.map((l) => ({ ...l })) : target.adjustAddedOuterShadowLayers,
+    adjustBorderLayers: Array.isArray(target.adjustBorderLayers) ? target.adjustBorderLayers.map((l) => ({ ...l })) : target.adjustBorderLayers,
+    adjustStrokeLayers: Array.isArray(target.adjustStrokeLayers) ? target.adjustStrokeLayers.map((l) => ({ ...l })) : target.adjustStrokeLayers,
+    adjustSizeInputModes: target.adjustSizeInputModes ? { ...target.adjustSizeInputModes } : target.adjustSizeInputModes,
     persistedSnapshot: snap
       ? { ...snap, rect: snap.rect ? { ...snap.rect } : undefined, pageRect: snap.pageRect ? { ...snap.pageRect } : undefined, style: snap.style ? { ...snap.style } : undefined }
       : snap
@@ -1074,6 +1082,7 @@ function pushSelectionHistory(snapshot) { pushHistoryEntry({ type: "selection", 
 
 function restoreSelectionSnapshot(snapshot) {
   state.selectedTargets = snapshot.filter(isLiveTarget).map(cloneTarget);
+  if (state.hoveredSelectedTarget && !findSelectedTarget(state.hoveredSelectedTarget)) state.hoveredSelectedTarget = null;
   if (state.promptTarget && !findSelectedTarget(state.promptTarget)) closePromptPopover();
   if (state.adjustTarget && !findSelectedTarget(state.adjustTarget)) closeAdjustPopover({ commit: false });
   renderSelection();
@@ -1202,12 +1211,15 @@ function restoreHistoryEntry(entry) {
       applyAdjustableStyleSnapshot(element, snapshot);
       const target = findSelectedTargetForStyleSnapshot(element, snapshot);
       if (target) {
+        if (typeof syncTargetFillStateFromSnapshot === "function") syncTargetFillStateFromSnapshot(target, snapshot);
+        if (typeof syncTargetSizeModesFromSnapshot === "function") syncTargetSizeModesFromSnapshot(target, snapshot);
         if (typeof syncTargetOutlineStateFromElement === "function") syncTargetOutlineStateFromElement(target);
         if (typeof syncTargetEffectStateFromElement === "function") syncTargetEffectStateFromElement(target);
         refreshAdjustPromptText(target);
       }
     });
-    if (state.adjustTarget && (isGroup || isSameTarget(state.adjustTarget, createElementTarget(entry.element)))) {
+    const matchedSingleTarget = !isGroup ? findSelectedTargetForStyleSnapshot(entry.element, entry.snapshot) : null;
+    if (state.adjustTarget && (isGroup || (matchedSingleTarget && isSameTarget(state.adjustTarget, matchedSingleTarget)) || isSameTarget(state.adjustTarget, createElementTarget(entry.element)))) {
       syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
       state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(state.adjustTarget));
     }
@@ -1227,16 +1239,23 @@ function isHistoryEntryRelatedToTargets(entry, targets) {
   if (!entry || !targets.length) return false;
   if (doesSnapshotContainAnyTarget(entry.selectionSnapshot, targets)) return true;
   const elements = targets.filter(isElementTarget).map(getTargetElement).filter((el) => el instanceof Element);
-  if (!elements.length) return false;
+  const textNodes = targets.filter((t) => t?.kind === "text" && t.node).map((t) => t.node);
+  const textParents = targets.filter((t) => t?.kind === "text").map(getTargetElement).filter((el) => el instanceof Element);
+  if (!elements.length && !textNodes.length && !textParents.length) return false;
   if (entry.type === "style-inline") {
-    return Array.isArray(entry.items) && entry.items.length ? entry.items.some((i) => elements.includes(i.element)) : elements.includes(entry.element);
+    const matchesItem = (item) =>
+      elements.includes(item.element) ||
+      Boolean(item.snapshot?.text?.node && textNodes.includes(item.snapshot.text.node)) ||
+      textParents.includes(item.element);
+    return Array.isArray(entry.items) && entry.items.length ? entry.items.some(matchesItem) : matchesItem(entry);
   }
+  if (!elements.length) return false;
   if (entry.type === "dom-move" || entry.type === "dom-remove" || entry.type === "dom-restore") return elements.includes(entry.element);
   return entry.type === "dom-positions" && Boolean(entry.positions?.some((i) => elements.includes(i.element)));
 }
 
 function revertSelectedTargetChanges(targets) {
-  if (!targets.length || !state.historyPast.length) return;
+  if (!targets.length || !state.historyPast.length) return false;
   const reverted = new Set();
   for (let i = state.historyPast.length - 1; i >= 0; i -= 1) {
     const entry = state.historyPast[i];
@@ -1244,10 +1263,11 @@ function revertSelectedTargetChanges(targets) {
     restoreHistoryEntry(entry && Object.prototype.hasOwnProperty.call(entry, "selectionSnapshot") ? { ...entry, selectionSnapshot: null } : entry);
     reverted.add(i);
   }
-  if (!reverted.size) return;
+  if (!reverted.size) return false;
   state.historyPast = state.historyPast.filter((_, i) => !reverted.has(i));
   state.historyFuture = [];
   syncHistoryButtons();
+  return true;
 }
 
 function stepSelectionHistory(fromKey, toKey, toastMessage) {

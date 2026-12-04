@@ -173,11 +173,25 @@ function clearSelection() {
   const previous = snapshotSelection();
   closePromptPopover();
   closeAdjustPopover();
-  revertSelectedTargetChanges(previous);
+  const didRevert = revertSelectedTargetChanges(previous);
+  const historySnapshot = didRevert
+    ? previous
+        .filter((target) => {
+          const el = getTargetElement(target);
+          if (el && state.layoutCopies.has(el) && !el.isConnected) return false;
+          return isLiveTarget(target);
+        })
+        .map((target) => ({
+          ...cloneTarget(target),
+          layoutPromptText: "",
+          layoutOperations: [],
+          adjustPromptText: ""
+        }))
+    : previous;
   state.selectedTargets = [];
   state.hoveredTarget = null;
   state.hoveredSelectedTarget = null;
-  pushSelectionHistory(previous);
+  if (historySnapshot.length) pushSelectionHistory(historySnapshot);
   renderSelection();
   refreshHighlights();
   showToast("已清空选择");
@@ -431,6 +445,27 @@ function handlePointerDown(event) {
   toggleTargetSelection(target);
 }
 
+function cancelActiveLayoutDrag() {
+  if (!state.dragSession) return false;
+  cleanupDragSessionArtifacts(state.dragSession);
+  state.dragSession = null;
+  refreshHighlights();
+  return true;
+}
+
+function handlePointerCancel(event) {
+  if (!state.active) return;
+  if (state.fillPopoverDragSession) {
+    if (!state.fillPopoverDragSession.managedLocally) { consumeInteractionEvent(event); finishFillPopoverDrag(event); }
+    return;
+  }
+  if (state.numberDragSession) { consumeInteractionEvent(event); return finishNumberInputDrag(); }
+  if (state.dragSession) {
+    consumeInteractionEvent(event);
+    cancelActiveLayoutDrag();
+  }
+}
+
 function handlePointerUp(event) {
   if (!state.active) return;
   updateLastPointerPosition(event.clientX, event.clientY);
@@ -533,7 +568,7 @@ const RUNTIME_WINDOW_LISTENERS = [
   ["pointermove", handlePointerMove, true],
   ["pointerdown", handlePointerDown, true],
   ["pointerup", handlePointerUp, true],
-  ["pointercancel", handlePointerUp, true],
+  ["pointercancel", handlePointerCancel, true],
   ["mousedown", handleMouseEventShield, true],
   ["mouseup", handleMouseEventShield, true],
   ["click", handleClick, true],
@@ -618,11 +653,11 @@ function handleKeyDown(event) {
 
   const hasMod = event.metaKey || event.ctrlKey;
   const hasLayerSel = isAdjustOpen() && state.adjustLayerSelectionKeys.length;
-  if (hasMod && keyLower === "c") {
+  if (hasMod && keyLower === "c" && !isEditingText) {
     if (hasLayerSel) { event.preventDefault(); return copyAdjustLayerSelection(); }
     if (state.selectedTargets.length) { event.preventDefault(); return copySelection(); }
   }
-  if (hasMod && keyLower === "v" && hasLayerSel && state.adjustLayerClipboard) {
+  if (hasMod && keyLower === "v" && !isEditingText && hasLayerSel && state.adjustLayerClipboard) {
     event.preventDefault();
     return pasteAdjustLayerSelection();
   }
@@ -631,7 +666,11 @@ function handleKeyDown(event) {
     event.preventDefault();
     return navigateSelectionHierarchy(event.shiftKey ? "parent" : "child");
   }
-  if (hasMod && keyLower === "z") {
+  const isAdjustNumericInput = isEditingText &&
+    event.target instanceof Element &&
+    Boolean(event.target.closest(ADJUST_SURFACE_SELECTOR)) &&
+    event.target.dataset?.adjustText !== "textContent";
+  if (hasMod && keyLower === "z" && (!isEditingText || isAdjustNumericInput)) {
     event.preventDefault();
     return event.shiftKey ? redoSelectionHistory() : undoSelectionHistory();
   }
@@ -648,6 +687,7 @@ function handleKeyUp(event) {
 function handleWindowBlur() {
   clearNumberInputHoverState();
   refreshLayoutHoverFromLastPointer(false);
+  cancelActiveLayoutDrag();
 }
 
 chrome.runtime.onMessage.addListener((message) => {

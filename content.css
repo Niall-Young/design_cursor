@@ -1600,5 +1600,5 @@ html.chat-context-picker-number-drag-ready *, input[data-chat-context-picker-num
   z-index: 1;
 }
 /* Hide host pseudo-element fill when the user edits/hides a detected ::before / ::after fill */
-[data-chat-context-picker-hide-pseudo~="before"]::before { background: none !important; background-color: transparent !important; background-image: none !important; }
-[data-chat-context-picker-hide-pseudo~="after"]::after { background: none !important; background-color: transparent !important; background-image: none !important; }
+[data-chat-context-picker-hide-pseudo~="before"]:not([data-chat-context-picker-border-dash="true"])::before { background: none !important; background-color: transparent !important; background-image: none !important; }
+[data-chat-context-picker-hide-pseudo~="after"]:not([data-chat-context-picker-stroke="true"])::after { background: none !important; background-color: transparent !important; background-image: none !important; }

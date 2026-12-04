@@ -410,12 +410,20 @@ test("recognizes CSS url() backgroundImage as image fill and preserves it with o
     'linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2)), url("https://desicast.niallspace.workers.dev/media/hero-backdrop.webp")'
   );
 
-  // Toggling visibility off hides backgroundImage and logs the operation
+  // Toggling base fill visibility off hides the base image while keeping visible overlay layers
   target.adjustFillVisible = false;
   context.applyFillLayerState(target);
-  assert.equal(element.style.backgroundImage, "none");
+  assert.equal(
+    element.style.backgroundImage,
+    "linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2))"
+  );
   const logs = context.buildAdjustFillOperationLogs(target);
   assert.ok(logs.includes("隐藏基础填充"));
+
+  // Hiding the overlay layer as well clears backgroundImage completely
+  target.adjustFillOverlayLayers[0].visible = false;
+  context.applyFillLayerState(target);
+  assert.equal(element.style.backgroundImage, "none");
 });
 
 test("exports background image details in clipboard context only when present", () => {

@@ -578,6 +578,7 @@ function ensureAdjustPopover() {
       return;
     }
     const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
+    if (!persistedTarget) return;
     persistedTarget.adjustShadowActiveLayer = shadowType;
     openShadowPopover(shadowType, anchorRect);
   };
@@ -650,6 +651,7 @@ function ensureAdjustPopover() {
     "clear-fill": () => (isTextAdjustTarget(state.adjustTarget) ? clearAdjustTextColor() : clearBackgroundFill()),
     "toggle-fill-overlay-visibility": (el) => {
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       const layer = target.adjustFillOverlayLayers?.[Number.parseInt(el.dataset.overlayIndex || "-1", 10)];
       if (layer) {
         layer.visible = layer.visible === false;
@@ -658,9 +660,14 @@ function ensureAdjustPopover() {
     },
     "clear-fill-overlay": (el) => {
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       const index = Number.parseInt(el.dataset.overlayIndex || "-1", 10);
       if (index >= 0) {
         target.adjustFillOverlayLayers = (target.adjustFillOverlayLayers || []).filter((_, i) => i !== index);
+        if (state.fillPopover?.dataset.open === "true" && state.fillPopoverSource === "fill" && state.fillPopoverOverlayIndex !== null) {
+          if (state.fillPopoverOverlayIndex === index) closeFillPopover();
+          else if (state.fillPopoverOverlayIndex > index) state.fillPopoverOverlayIndex -= 1;
+        }
         commitAdjustLayerMutation(target, applyFillLayerState);
       }
     },
@@ -684,6 +691,7 @@ function ensureAdjustPopover() {
     "add-shadow": (el) => {
       const anchorRect = el.getBoundingClientRect();
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       target.adjustAddedOuterShadowLayers = [normalizeShadowLayerEntry({ type: "outer", visible: true, config: getDefaultShadowConfig("outer") }, "outer"), ...(target.adjustAddedOuterShadowLayers || [])];
       target.adjustShadowActiveLayer = "outer";
       commitAdjustLayerMutation(target, applyShadowLayerState);
@@ -692,6 +700,7 @@ function ensureAdjustPopover() {
     "toggle-shadow-visibility": (el) => toggleShadowType(el.dataset.shadowType || "outer"),
     "toggle-shadow-overlay-visibility": (el) => {
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       const layer = target.adjustAddedOuterShadowLayers?.[Number.parseInt(el.dataset.overlayIndex || "-1", 10)];
       if (layer) {
         layer.visible = layer.visible === false;
@@ -700,14 +709,20 @@ function ensureAdjustPopover() {
     },
     "clear-shadow-overlay": (el) => {
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       const index = Number.parseInt(el.dataset.overlayIndex || "-1", 10);
       if (index >= 0) {
         target.adjustAddedOuterShadowLayers = (target.adjustAddedOuterShadowLayers || []).filter((_, i) => i !== index);
+        if (state.shadowPopover?.dataset.open === "true" && state.shadowPopoverOverlayIndex !== null) {
+          if (state.shadowPopoverOverlayIndex === index) closeShadowPopover();
+          else if (state.shadowPopoverOverlayIndex > index) state.shadowPopoverOverlayIndex -= 1;
+        }
         commitAdjustLayerMutation(target, applyShadowLayerState);
       }
     },
     "clear-shadow": (el) => {
       const target = ensureAdjustLayerState(state.adjustTarget);
+      if (!target) return;
       const isInner = el.dataset.shadowType === "inner";
       target[isInner ? "adjustShadowInnerEnabled" : "adjustShadowOuterEnabled"] = false;
       target[isInner ? "adjustShadowInnerVisible" : "adjustShadowOuterVisible"] = false;
@@ -754,6 +769,7 @@ function ensureAdjustPopover() {
       event.target.blur();
       return;
     }
+    if (event.target instanceof Element && event.target.closest("button, input, select, textarea")) return;
     const actionTarget = event.target?.closest?.('[data-action="set-shadow-type"], [data-action="open-shadow-overlay"]');
     if (actionTarget && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();

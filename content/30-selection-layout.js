@@ -270,6 +270,7 @@ function addTargetSelectionBatch(targets, preferredTarget = targets?.[0] || null
   }
   normalized.forEach((target) => {
     if (hasSelectedTarget(target)) return;
+    if (typeof captureTargetSnapshot === "function") captureTargetSnapshot(target);
     state.selectedTargets.push(target);
     if (isElementTarget(target)) {
       const parent = getSelectableParent(target.element);
@@ -483,7 +484,6 @@ function drawPromptBadge(target, index, container = state.overlayLayer) {
     event.stopPropagation();
     (state.selectionMode === "adjust" ? openAdjustPopover : openPromptPopover)(target, button.getBoundingClientRect());
   };
-  button.addEventListener("pointerup", openEditor);
   button.addEventListener("click", openEditor);
   container.appendChild(button);
 }
@@ -761,14 +761,22 @@ function setListOpen(open) {
 
 function setSelectionMode(mode, shouldNotify = true) {
   if (!MODE_LABELS[mode]) return;
-  if (state.selectionMode !== mode) closeAdjustPopover();
+  if (state.selectionMode !== mode) {
+    closePromptPopover();
+    closeAdjustPopover();
+  }
   state.selectionMode = mode;
   if (mode !== "browse") state.lastEditMode = mode;
   else if (state.popupFreezeActive && typeof setPopupFreezeActive === "function") setPopupFreezeActive(false, { shouldNotify: false });
   cleanupDragSessionArtifacts(state.dragSession);
   state.dragSession = null;
   if (mode === "layout") {
-    state.selectedTargets = state.selectedTargets.filter(isElementTarget);
+    const filtered = state.selectedTargets.filter(isElementTarget);
+    if (filtered.length !== state.selectedTargets.length) {
+      const previous = snapshotSelection();
+      state.selectedTargets = filtered;
+      pushSelectionHistory(previous);
+    }
     renderSelection();
   }
   for (const button of state.modeButtons) {
@@ -913,6 +921,10 @@ function getSelectedOnlyLayoutDropPlan(clientX, clientY, draggedTarget) {
 
 function startLayoutDrag(index, event, dragMode = "free") {
   pruneSelectedTargets();
+  if (state.dragSession) {
+    cleanupDragSessionArtifacts(state.dragSession);
+    state.dragSession = null;
+  }
   const draggedTarget = state.selectedTargets[index];
   if (!isElementTarget(draggedTarget)) return;
   const draggedEl = getTargetElement(draggedTarget);
@@ -973,9 +985,11 @@ function updateLayoutPlaceholder(placeholder, parent, draggedRect) {
 function moveLayoutPlaceholder(dragSession, dropPlan) {
   if (!dragSession?.placeholder) return;
   const targetParent = dropPlan?.operation === "insert" && dropPlan.parent ? dropPlan.parent : dragSession.originalPosition?.parent;
-  if (!targetParent) return;
+  if (!targetParent || targetParent === dragSession.placeholder || dragSession.placeholder.contains?.(targetParent)) return;
   updateLayoutPlaceholder(dragSession.placeholder, targetParent, dragSession.draggedRect);
-  targetParent.insertBefore(dragSession.placeholder, dropPlan?.operation === "insert" && dropPlan.parent ? (dropPlan.referenceNode || null) : (dragSession.originalPosition?.nextSibling || null));
+  const rawRef = dropPlan?.operation === "insert" && dropPlan.parent ? (dropPlan.referenceNode || null) : (dragSession.originalPosition?.nextSibling || null);
+  const safeRef = rawRef && rawRef.parentNode === targetParent ? rawRef : null;
+  targetParent.insertBefore(dragSession.placeholder, safeRef);
 }
 
 function cleanupDragSessionArtifacts(s) {
@@ -1020,11 +1034,26 @@ function finishLayoutDrag(event) {
   const draggedEl = getTargetElement(draggedTarget);
   let changed = false;
   const prevSnap = snapshotSelection();
+  const resolveEffectiveRef = (node) => {
+    let cur = node || null;
+    while (cur && (cur === draggedEl || (cur.nodeType === Node.TEXT_NODE && !(cur.textContent || "").trim() && cur.nextSibling === draggedEl))) {
+      cur = cur === draggedEl ? cur.nextSibling : draggedEl.nextSibling;
+    }
+    return cur;
+  };
   const phParent = dragSession.placeholder?.parentNode, phNext = dragSession.placeholder?.nextSibling;
+  const effectivePhNext = resolveEffectiveRef(phNext);
   dragSession.placeholder?.remove();
-  const instructionPlan = dropPlan.operation === "insert" && phParent ? { ...dropPlan, parent: phParent, referenceNode: phNext } : dropPlan;
+  const instructionPlan = dropPlan.operation === "insert" && phParent
+    ? { ...dropPlan, parent: phParent, referenceNode: effectivePhNext }
+    : dropPlan.operation === "insert"
+      ? { ...dropPlan, referenceNode: resolveEffectiveRef(dropPlan.referenceNode) }
+      : dropPlan;
   const instruction = captureLayoutInstruction(draggedTarget, instructionPlan, dragSession.sourceIdentity);
-  if (phParent) phParent.insertBefore(dragSession.placeholder, phNext);
+  if (phParent) {
+    const safePhNext = phNext && phNext.parentNode === phParent ? phNext : null;
+    phParent.insertBefore(dragSession.placeholder, safePhNext);
+  }
 
   if (dropPlan.operation === "swap") {
     if (!dropPlan.targetElement) { cleanupDragSessionArtifacts(dragSession); return refreshHighlights(); }
@@ -1040,11 +1069,20 @@ function finishLayoutDrag(event) {
   } else if (dropPlan.operation === "insert") {
     const prevPos = dragSession.originalPosition || captureElementPosition(draggedEl);
     if (dragSession.placeholder?.parentNode) {
-      const fp = dragSession.placeholder.parentNode, fn = dragSession.placeholder.nextSibling;
-      fp.insertBefore(draggedEl, dragSession.placeholder);
-      changed = prevPos.parent !== fp || prevPos.nextSibling !== fn;
+      const fp = dragSession.placeholder.parentNode;
+      const fn = resolveEffectiveRef(dragSession.placeholder.nextSibling);
+      const prevEffectiveNext = resolveEffectiveRef(prevPos.nextSibling);
+      const isSameLogicalSlot = prevPos.parent === fp && (
+        prevEffectiveNext === fn ||
+        (prevEffectiveNext?.nodeType === Node.TEXT_NODE && !(prevEffectiveNext.textContent || "").trim() && prevEffectiveNext.nextElementSibling === fn) ||
+        (fn?.nodeType === Node.TEXT_NODE && !(fn.textContent || "").trim() && fn.nextElementSibling === prevEffectiveNext)
+      );
+      if (!isSameLogicalSlot) {
+        fp.insertBefore(draggedEl, dragSession.placeholder);
+        changed = true;
+      }
     } else {
-      changed = moveElementToPlacement(draggedEl, dropPlan.parent, dropPlan.referenceNode);
+      changed = moveElementToPlacement(draggedEl, dropPlan.parent, resolveEffectiveRef(dropPlan.referenceNode));
     }
     if (changed) {
       applyLayoutInteractionPrompts(draggedTarget, dropPlan, instruction);
@@ -1101,27 +1139,36 @@ function savePromptChanges() {
   if (!isPromptOpen() || !state.promptTarget || !state.promptTextarea) return closePromptPopover();
   const persisted = findSelectedTarget(state.promptTarget) || state.promptTarget;
   const previous = snapshotSelection();
-  persisted.promptText = state.promptTextarea.value.trim();
-  persisted.adjustPreserveSelection = true;
-  persisted.preserveDetached = true;
+  const nextPromptText = state.promptTextarea.value.trim();
+  const hadPrompt = Boolean(persisted.promptText);
+  persisted.promptText = nextPromptText;
+  const shouldPreserve = Boolean(nextPromptText || persisted.persistedSnapshot?.isPopupDescendant || persisted.layoutPromptText || persisted.adjustPromptText);
+  if (shouldPreserve) {
+    persisted.adjustPreserveSelection = true;
+    persisted.preserveDetached = true;
+  }
   if (typeof captureTargetSnapshot === "function") captureTargetSnapshot(persisted);
   const rect = mergeRects(getTargetClientRects(persisted));
-  if (rect) {
+  if (rect && shouldPreserve) {
     persisted.adjustPreserveRect = rect;
     persisted.adjustPreservePageRect = { left: rect.left + window.scrollX, top: rect.top + window.scrollY, right: rect.right + window.scrollX, bottom: rect.bottom + window.scrollY, width: rect.width, height: rect.height };
   }
   const selected = state.selectedTargets.find((item) => isSameTarget(item, persisted));
   if (selected) {
     selected.promptText = persisted.promptText;
-    selected.adjustPreserveSelection = true;
-    selected.adjustPreserveMirror = persisted.adjustPreserveMirror;
-    if (rect) { selected.adjustPreserveRect = persisted.adjustPreserveRect; selected.adjustPreservePageRect = persisted.adjustPreservePageRect; }
+    if (shouldPreserve) {
+      selected.adjustPreserveSelection = true;
+      selected.preserveDetached = true;
+      selected.adjustPreserveMirror = persisted.adjustPreserveMirror;
+      if (rect) { selected.adjustPreserveRect = persisted.adjustPreserveRect; selected.adjustPreservePageRect = persisted.adjustPreservePageRect; }
+    }
   }
   state.promptTarget = persisted;
-  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
+  const changed = !areSelectionsEqual(previous, state.selectedTargets);
+  if (changed) pushSelectionHistory(previous);
   renderSelection();
   closePromptPopover();
-  showToast("已保存修改提示词");
+  if (changed || nextPromptText || hadPrompt) showToast("已保存修改提示词");
 }
 
 function discardPromptChanges() {

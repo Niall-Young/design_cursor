@@ -14,6 +14,7 @@ const ADJUSTABLE_STYLE_PROPS = [
 const ADJUSTABLE_CHILD_MARGIN_PROPS = ["marginTop", "marginRight", "marginBottom", "marginLeft"];
 const ADJUSTABLE_SVG_STYLE_PROPS = [
   "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+  "flexGrow", "flexBasis", "alignSelf",
   "color", "fill", "fillOpacity", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin",
   "filter", "backdropFilter", "webkitBackdropFilter", "opacity"
 ];
@@ -160,6 +161,8 @@ function setStoredAdjustSizeInputMode(target, prop, mode) {
   const normMode = normalizeAdjustSizeInputMode(mode, "");
   if (!p || !normMode) return;
   p.adjustSizeInputModes = { ...(p.adjustSizeInputModes || {}), [prop === "height" ? "height" : "width"]: normMode };
+  const el = getAdjustTargetElement(p);
+  if (el instanceof Element) el.__chatContextPickerSizeModes = { ...p.adjustSizeInputModes };
 }
 
 const SIZE_LIMIT_KEYS = {
@@ -488,8 +491,12 @@ function formatFillPopoverTripletValue(color, format = "rgb") {
 function parseFillPopoverColorValue(value, format = "hex", alpha = 1) {
   if (format === "rgb") return parseRgbColorInputValue(value, alpha);
   if (format === "hsl") return parseHslColorInputValue(value, alpha);
-  const parsed = parseAdjustColorInputValue(value);
-  return parsed?.hex ? colorStringToHsva(parsed.css, { h: 0, s: 0, v: 0, a: alpha }) : null;
+  const raw = String(value || "").trim();
+  const parsed = parseAdjustColorInputValue(raw);
+  if (!parsed?.hex) return null;
+  const hsva = colorStringToHsva(parsed.css, { h: 0, s: 0, v: 0, a: alpha });
+  if (hsva && /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw)) hsva.a = clampAlpha(alpha, 1);
+  return hsva;
 }
 
 function parseFillPopoverTripletValue(values, format = "rgb", alpha = 1) {
@@ -767,10 +774,16 @@ function applyComputedShadowStateToTarget(target, stylesOrBoxShadow) {
   const backdropFilter = isObj ? stylesOrBoxShadow.backdropFilter || stylesOrBoxShadow.webkitBackdropFilter || "" : "";
 
   const shadowLayers = splitShadowLayerStrings(boxShadow).filter(isVisibleShadowLayer);
+  const svgDropShadowLayers = isSvgResourceTarget(p)
+    ? splitCssFilterFunctions(filter)
+        .filter((t) => /^drop-shadow\(/i.test(t))
+        .map((t) => t.replace(/^drop-shadow\(([\s\S]*)\)$/i, "$1").trim())
+        .filter(Boolean)
+    : [];
   const blurValues = parseBlurValuesFromFilter(filter);
   const backdropBlurValues = parseBlurValuesFromFilter(backdropFilter);
 
-  p.adjustShadowOuterConfig = parseShadowConfigFromLayer(shadowLayers.find((l) => !/inset/i.test(l)), "outer");
+  p.adjustShadowOuterConfig = parseShadowConfigFromLayer(shadowLayers.find((l) => !/inset/i.test(l)) || svgDropShadowLayers[0], "outer");
   p.adjustShadowInnerConfig = parseShadowConfigFromLayer(shadowLayers.find((l) => /inset/i.test(l)), "inner");
   p.adjustBaseNonEffectFilter = stripEffectFunctionsFromFilter(filter, { stripDropShadow: isSvgResourceTarget(p) });
   p.adjustBaseNonEffectBackdropFilter = stripEffectFunctionsFromFilter(backdropFilter);
@@ -780,6 +793,7 @@ function applyComputedShadowStateToTarget(target, stylesOrBoxShadow) {
   const mkBlur = (type, blur) => normalizeShadowLayerEntry({ type, visible: true, config: { ...getDefaultShadowConfig(type), blur } }, type);
   p.adjustAddedOuterShadowLayers = [
     ...shadowLayers.map((l) => { const t = /inset/i.test(l) ? "inner" : "outer"; return normalizeShadowLayerEntry({ type: t, visible: true, config: parseShadowConfigFromLayer(l, t) }, t); }),
+    ...svgDropShadowLayers.map((l) => normalizeShadowLayerEntry({ type: "outer", visible: true, config: parseShadowConfigFromLayer(l, "outer") }, "outer")),
     ...blurValues.map((v) => mkBlur("blur", v)),
     ...backdropBlurValues.map((v) => mkBlur("backdrop-blur", v))
   ];
@@ -810,15 +824,19 @@ function scheduleAdjustShadowHydration(target) {
   clearPendingAdjustShadowHydration();
   const p = findSelectedTarget(target) || target;
   if (!p) return;
+  const targetEl = getAdjustTargetElement(p);
+  if (Array.isArray(targetEl?.__chatContextPickerEffectState)) return;
   p.adjustShadowStateDirty = false;
   state.adjustShadowHydrationTimer = window.setTimeout(() => {
     state.adjustShadowHydrationTimer = null;
     if (!state.adjustTarget || !isSameTarget(state.adjustTarget, p) || p.adjustShadowStateDirty) return;
+    const liveTargetEl = getAdjustTargetElement(p);
+    if (Array.isArray(liveTargetEl?.__chatContextPickerEffectState)) return;
     const readEl = getAdjustReadElement(p);
     if (!(readEl instanceof Element)) return;
     if (typeof isElementRenderedInViewport === "function" && !isElementRenderedInViewport(readEl)) return;
     applyComputedShadowStateToTarget(p, window.getComputedStyle(readEl));
-    setAdjustPromptBaselines(p);
+    p.adjustShadowPromptBaseline = captureAdjustShadowPromptState(p);
     syncAdjustPopoverFromTarget(p);
     renderSelectionAndHighlights();
   }, 80);
@@ -837,8 +855,19 @@ function normalizeShadowLayerEntry(layer, fallbackType = "outer") {
 function parseShadowConfigFromLayer(layer, shadowType = "outer") {
   const norm = String(layer || "").trim();
   if (!norm || norm === "none") return getDefaultShadowConfig(shadowType);
-  const color = parseAdjustColor(norm) || parseAdjustColor(DEFAULT_FILL_CSS);
-  const nums = norm.replace(/rgba?\([^)]*\)/gi, " ").replace(/\binset\b/gi, " ").match(/-?\d*\.?\d+(?:px)?/g)?.map(Number.parseFloat).filter(Number.isFinite) || [];
+  const withoutInset = norm.replace(/\binset\b/gi, " ").trim();
+  const colorMatch = withoutInset.match(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)|#[0-9a-f]{3,8}\b/i);
+  let colorToken = colorMatch ? colorMatch[0] : "";
+  let remainder = colorToken ? withoutInset.replace(colorToken, " ") : withoutInset;
+  if (!colorToken) {
+    const wordToken = remainder.split(/\s+/).find((tok) => /^[a-z]+$/i.test(tok) && parseAdjustColor(tok));
+    if (wordToken) {
+      colorToken = wordToken;
+      remainder = remainder.replace(new RegExp(`\\b${wordToken}\\b`, "i"), " ");
+    }
+  }
+  const color = (colorToken && parseAdjustColor(colorToken)) || parseAdjustColor(DEFAULT_FILL_CSS);
+  const nums = remainder.match(/-?\d*\.?\d+(?:px)?/g)?.map(Number.parseFloat).filter(Number.isFinite) || [];
   return {
     type: shadowType,
     x: Number.isFinite(nums[0]) ? nums[0] : DEFAULT_SHADOW_X,
@@ -1050,6 +1079,7 @@ function pasteAdjustLayerSelection() {
   };
 
   if (clip.kind === "fill") {
+    if (isTextAdjustTarget(p)) { showToast("文本目标不支持粘贴填充层"); return false; }
     const entries = clip.entries || [];
     if (!entries.length) return false;
     const hasFill = p.adjustFillEnabled || Boolean((p.adjustFillOverlayLayers || []).length);
@@ -1123,6 +1153,55 @@ function mapsEqualByKeys(a, b, keys) {
   return keys.every((k) => (a?.[k] || "") === (b?.[k] || ""));
 }
 
+function cloneFillMetaSnapshot(fillMeta) {
+  if (!fillMeta) return null;
+  return {
+    ...fillMeta,
+    overlays: Array.isArray(fillMeta.overlays) ? fillMeta.overlays.map((l) => cloneFillOverlayLayer(l)) : []
+  };
+}
+
+function isSameFillMetaSnapshot(a, b) {
+  if (Boolean(a) !== Boolean(b)) return false;
+  if (!a) return true;
+  if (
+    Boolean(a.baseEnabled) !== Boolean(b.baseEnabled) ||
+    (a.baseVisible !== false) !== (b.baseVisible !== false) ||
+    (a.fillType || "none") !== (b.fillType || "none") ||
+    (a.fillSource || "self") !== (b.fillSource || "self") ||
+    (a.backgroundColor || "") !== (b.backgroundColor || "") ||
+    (a.backgroundHex || "") !== (b.backgroundHex || "") ||
+    (a.backgroundImage || "") !== (b.backgroundImage || "")
+  ) return false;
+  const ao = a.overlays || [], bo = b.overlays || [];
+  return ao.length === bo.length && ao.every((l, i) => isSameFillOverlayLayer(l, bo[i]));
+}
+
+function syncTargetFillStateFromSnapshot(target, snapshot) {
+  const p = findSelectedTarget(target) || target;
+  if (!p) return;
+  const el = getAdjustTargetElement(p);
+  const fillMeta = snapshot?.fillMeta || el?.__chatContextPickerFillState || null;
+  if (!fillMeta) return;
+  p.adjustFillEnabled = fillMeta.baseEnabled === true;
+  p.adjustFillVisible = fillMeta.baseVisible !== false;
+  p.adjustFillType = fillMeta.fillType || "none";
+  if (fillMeta.fillSource) p.adjustFillSource = fillMeta.fillSource;
+  p.adjustStoredBackgroundColor = fillMeta.backgroundColor || "";
+  p.adjustStoredBackgroundHex = fillMeta.backgroundHex || "";
+  p.adjustStoredBackgroundImage = fillMeta.backgroundImage || "";
+  p.adjustFillOverlayLayers = Array.isArray(fillMeta.overlays) ? fillMeta.overlays.map((l) => cloneFillOverlayLayer(l)) : [];
+}
+
+function syncTargetSizeModesFromSnapshot(target, snapshot) {
+  const p = findSelectedTarget(target) || target;
+  if (!p) return;
+  const el = getAdjustTargetElement(p);
+  const modes = snapshot?.sizeModes || el?.__chatContextPickerSizeModes || null;
+  if (modes) p.adjustSizeInputModes = { ...modes };
+  else delete p.adjustSizeInputModes;
+}
+
 function captureAdjustableStyleSnapshot(element, textNode = null) {
   const self = pickPropsMap(element?.style, ADJUSTABLE_STYLE_PROPS);
   const outlineAttrs = pickPropsMap(element?.dataset, OUTLINE_DATA_ATTRS);
@@ -1133,13 +1212,23 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
     : null;
   const effectMeta = Array.isArray(element?.__chatContextPickerEffectState)
     ? element.__chatContextPickerEffectState.map((l) => cloneShadowLayer(l)) : null;
+  const matchedTarget = (typeof findSelectedTargetForStyleSnapshot === "function"
+    ? findSelectedTargetForStyleSnapshot(element, textNode ? { text: { node: textNode } } : null)
+    : null) || (state.adjustTarget && getAdjustTargetElement(state.adjustTarget) === element ? state.adjustTarget : null);
+  const fillMeta = element?.__chatContextPickerFillState
+    ? cloneFillMetaSnapshot(element.__chatContextPickerFillState)
+    : matchedTarget && hasPersistedAdjustLayerState(matchedTarget)
+      ? cloneFillMetaSnapshot(captureAdjustFillPromptState(matchedTarget))
+      : null;
+  const rawSizeModes = matchedTarget?.adjustSizeInputModes || element?.__chatContextPickerSizeModes || null;
+  const sizeModes = rawSizeModes ? { ...rawSizeModes } : null;
   const children = element instanceof Element
     ? [...element.children].map((child) => ({ element: child, styles: pickPropsMap(child?.style, ADJUSTABLE_CHILD_MARGIN_PROPS) })) : [];
   const svgPaint = element instanceof Element && isSvgResourceElement(element) ? captureSvgStyleSnapshot(element) : [];
   const fillMedia = element instanceof Element && !isHtmlImageElement(element)
     ? collectFillMediaSnapshotElements(element).map((img) => ({ element: img, visibility: img.style?.visibility || "", hiddenAttr: img.dataset?.chatContextPickerImgFillHidden || "" })) : [];
   const text = textNode?.nodeType === Node.TEXT_NODE ? { node: textNode, value: textNode.textContent || "" } : null;
-  return { self, outlineAttrs, outlineVars, outlineMeta, effectMeta, children, svgPaint, fillMedia, text };
+  return { self, outlineAttrs, outlineVars, outlineMeta, effectMeta, fillMeta, sizeModes, children, svgPaint, fillMedia, text };
 }
 
 function applyAdjustableStyleSnapshot(element, snapshot) {
@@ -1164,6 +1253,10 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
   } else delete element.__chatContextPickerOutlineState;
   if (Array.isArray(snapshot.effectMeta)) element.__chatContextPickerEffectState = snapshot.effectMeta.map((l) => cloneShadowLayer(l));
   else delete element.__chatContextPickerEffectState;
+  if (snapshot.fillMeta) element.__chatContextPickerFillState = cloneFillMetaSnapshot(snapshot.fillMeta);
+  else delete element.__chatContextPickerFillState;
+  if (snapshot.sizeModes) element.__chatContextPickerSizeModes = { ...snapshot.sizeModes };
+  else delete element.__chatContextPickerSizeModes;
 
   snapshot.children?.forEach((entry, i) => {
     const child = entry?.element instanceof Element && entry.element.parentElement === element ? entry.element : element.children[i];
@@ -1171,7 +1264,18 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
   });
   applySvgStyleSnapshot(snapshot.svgPaint, element);
   snapshot.fillMedia?.forEach((entry) => {
-    const img = entry?.element;
+    const rawImg = entry?.element;
+    const isOwnedImg = (() => {
+      if (!(rawImg instanceof Element) || !rawImg.isConnected) return false;
+      if (typeof element.contains === "function") return element.contains(rawImg);
+      let cur = rawImg;
+      while (cur) {
+        if (cur === element) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    })();
+    const img = isOwnedImg ? rawImg : findCoveringImageElement(element, { includeHidden: true });
     if (!(img instanceof Element) || !img.isConnected) return;
     img.style.visibility = entry.visibility || "";
     if (img.dataset) {
@@ -1196,6 +1300,8 @@ function areStyleSnapshotsEqual(a, b) {
   const ae = Array.isArray(a?.effectMeta) ? a.effectMeta : null, be = Array.isArray(b?.effectMeta) ? b.effectMeta : null;
   if (Boolean(ae) !== Boolean(be)) return false;
   if (ae && (ae.length !== be.length || !ae.every((l, i) => be[i] && (l.visible !== false) === (be[i].visible !== false) && normalizeEffectType(l.type, "outer") === normalizeEffectType(be[i].type, "outer") && isSameShadowConfig(l.config, be[i].config)))) return false;
+  if (!isSameFillMetaSnapshot(a?.fillMeta, b?.fillMeta)) return false;
+  if ((a?.sizeModes?.width || "") !== (b?.sizeModes?.width || "") || (a?.sizeModes?.height || "") !== (b?.sizeModes?.height || "")) return false;
   if (!areSvgStyleSnapshotsEqual(a?.svgPaint, b?.svgPaint)) return false;
   const af = a?.fillMedia || [], bf = b?.fillMedia || [];
   if (af.length !== bf.length || !af.every((e, i) => bf[i] && e.element === bf[i].element && (e.visibility || "") === (bf[i].visibility || "") && (e.hiddenAttr || "") === (bf[i].hiddenAttr || ""))) return false;
@@ -1803,7 +1909,7 @@ function applyFillLayerState(target) {
 
   if (!p.adjustFillEnabled || !p.adjustFillVisible) {
     el.style.backgroundColor = "transparent";
-    el.style.backgroundImage = "none";
+    el.style.backgroundImage = overlays.length ? overlays.join(", ") : "none";
     resetBgBox();
   } else if ((p.adjustFillType === "gradient" || p.adjustFillType === "image") && p.adjustStoredBackgroundImage) {
     el.style.backgroundImage = [...overlays, p.adjustStoredBackgroundImage].filter(Boolean).join(", ");
@@ -1818,6 +1924,7 @@ function applyFillLayerState(target) {
     resetBgBox();
     el.style.backgroundColor = p.adjustStoredBackgroundColor || DEFAULT_FILL_CSS;
   }
+  el.__chatContextPickerFillState = cloneFillMetaSnapshot(captureAdjustFillPromptState(p));
   syncAssociatedAdjustTargetsFromSource();
 }
 
@@ -2760,16 +2867,32 @@ function captureAdjustOutlinePromptState(target, kind) {
     : cloneOutlineState(p.adjustBorderState);
 }
 
-function setAdjustPromptBaselines(target) {
+function setAdjustPromptBaselines(target, { force = false } = {}) {
   const p = ensureAdjustLayerState(target);
   if (!p) return;
-  if (isTextAdjustTarget(p) && !Object.prototype.hasOwnProperty.call(p, "adjustTextPromptBaseline")) {
+  if (isTextAdjustTarget(p) && (force || !Object.prototype.hasOwnProperty.call(p, "adjustTextPromptBaseline"))) {
     p.adjustTextPromptBaseline = getAdjustTextContent(p);
   }
-  p.adjustFillPromptBaseline = captureAdjustFillPromptState(p);
-  p.adjustBorderPromptBaseline = captureAdjustOutlinePromptState(p, "border");
-  p.adjustStrokePromptBaseline = captureAdjustOutlinePromptState(p, "stroke");
-  p.adjustShadowPromptBaseline = captureAdjustShadowPromptState(p);
+  if (force || !Object.prototype.hasOwnProperty.call(p, "adjustFillPromptBaseline")) {
+    p.adjustFillPromptBaseline = captureAdjustFillPromptState(p);
+  }
+  if (force || !Object.prototype.hasOwnProperty.call(p, "adjustBorderPromptBaseline")) {
+    p.adjustBorderPromptBaseline = captureAdjustOutlinePromptState(p, "border");
+  }
+  if (force || !Object.prototype.hasOwnProperty.call(p, "adjustStrokePromptBaseline")) {
+    p.adjustStrokePromptBaseline = captureAdjustOutlinePromptState(p, "stroke");
+  }
+  if (force || !Object.prototype.hasOwnProperty.call(p, "adjustShadowPromptBaseline")) {
+    p.adjustShadowPromptBaseline = captureAdjustShadowPromptState(p);
+  }
+  if (force || !Object.prototype.hasOwnProperty.call(p, "adjustInitialStyle")) {
+    const el = getAdjustTargetElement(p);
+    p.adjustInitialStyle = {
+      children: el instanceof Element
+        ? [...el.children].map((child) => ({ element: child, styles: pickPropsMap(child?.style, ADJUSTABLE_CHILD_MARGIN_PROPS) }))
+        : []
+    };
+  }
 }
 
 function getAdjustTextReplacementPrompt(target, currentText) {
@@ -2928,6 +3051,7 @@ function buildAdjustFillOperationLogs(target) {
   const current = captureAdjustFillPromptState(persistedTarget);
   if (!baseline.baseEnabled && current.baseEnabled) {
     operations.push(`新增基础填充：${describeAdjustBaseFill(current)}`);
+    if (!current.baseVisible) operations.push("隐藏基础填充");
   } else if (baseline.baseEnabled && !current.baseEnabled) {
     operations.push("删除基础填充");
   } else if (baseline.baseEnabled && current.baseEnabled) {
@@ -3974,6 +4098,7 @@ function openShadowPopover(shadowType = "outer", anchorRect = null, { overlayInd
 
 function closeFillPopover() {
   if (!state.fillPopover) return;
+  state.fillPopoverDragSession?.cleanup?.();
   state.fillPopover.dataset.open = "false";
   state.fillPopoverDragSession = null;
   state.fillPopoverFormatMenuOpen = false;
@@ -4258,7 +4383,7 @@ function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
   setStoredAdjustSizeInputMode(state.adjustTarget, normalizedProp, targetMode);
   if (targetMode === "fixed") {
     if (isMainAxis) { element.style.flexGrow = "0"; element.style.flexBasis = "auto"; }
-    if (element.style.alignSelf === "stretch") element.style.alignSelf = "";
+    if (parentContext.isFlex && !isMainAxis && element.style.alignSelf === "stretch") element.style.alignSelf = "";
     applyAdjustFixedSize(state.adjustTarget, element, normalizedProp, currentPx);
   } else if (targetMode === "hug") {
     if (isMainAxis) { element.style.flexGrow = "0"; element.style.flexBasis = "auto"; }
@@ -4803,6 +4928,9 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true, force
     const phys = getPhysicalAlignment(currentValues);
     if (rawValue === "none") {
       Object.assign(element.style, { display: "", flexDirection: "", flexWrap: "", justifyContent: "", alignItems: "", alignContent: "" });
+      const computedDisplay = String(window.getComputedStyle(element)?.display || "").trim().toLowerCase();
+      if (computedDisplay === "flex") element.style.display = "block";
+      else if (computedDisplay === "inline-flex") element.style.display = "inline-block";
     } else {
       const nextDir = rawValue === "column" ? "column" : "row";
       const keepWrap = currentValues.layoutDirection !== "none" && currentValues.layoutWrap === true;
