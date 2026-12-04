@@ -2052,6 +2052,11 @@ function refreshAdjustPopoverControlRefs() {
     gapRow: state.adjustPopover.querySelector('[data-adjust-gap-row="true"]'),
     crossGapRow: state.adjustPopover.querySelector('[data-adjust-cross-gap-row="true"]'),
     crossGapIcon: state.adjustPopover.querySelector('[data-adjust-cross-gap-icon]'),
+    itemSpacingsToggle: state.adjustPopover.querySelector('[data-action="toggle-item-spacings"]'),
+    itemSpacingsPanel: state.adjustPopover.querySelector('[data-adjust-item-spacings]'),
+    itemSpacingsMeta: state.adjustPopover.querySelector('[data-adjust-item-spacings-meta]'),
+    itemSpacingsUnifyButton: state.adjustPopover.querySelector('[data-action="unify-item-spacings"]'),
+    itemSpacingsGrid: state.adjustPopover.querySelector('[data-adjust-item-spacings-grid]'),
     gap: state.adjustPopover.querySelector('[data-adjust-input="gap"]'),
     crossGap: state.adjustPopover.querySelector('[data-adjust-input="crossGap"]'),
     outerShadowRow: state.adjustPopover.querySelector('[data-adjust-row="shadow-outer"]'),
@@ -2885,6 +2890,512 @@ function normalizeFlexChildMargins(element) {
       child.style[prop] = "0px";
     });
   });
+}
+
+const SPACING_IGNORED_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "LINK", "META", "NOSCRIPT"]);
+
+function getContainerFlowChildren(element) {
+  if (!(element instanceof Element)) {
+    return [];
+  }
+
+  return [...element.children].filter((child) => {
+    if (!(child instanceof Element)) {
+      return false;
+    }
+    if (child.dataset?.chatContextPickerUi === "true" || SPACING_IGNORED_TAGS.has(child.tagName)) {
+      return false;
+    }
+    const styles = window.getComputedStyle(child);
+    if (styles.display === "none" || styles.visibility === "hidden") {
+      return false;
+    }
+    if (styles.position === "absolute" || styles.position === "fixed") {
+      return false;
+    }
+    const rect = child.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  });
+}
+
+function getContainerSpacingAxis(element, children = null) {
+  if (!(element instanceof Element)) {
+    return "vertical";
+  }
+
+  const styles = window.getComputedStyle(element);
+  const display = styles.display || "";
+  if (display === "flex" || display === "inline-flex") {
+    return styles.flexDirection.startsWith("column") ? "vertical" : "horizontal";
+  }
+
+  const flowChildren = Array.isArray(children) ? children : getContainerFlowChildren(element);
+  if (flowChildren.length < 2) {
+    return "vertical";
+  }
+
+  let horizontalVotes = 0;
+  let verticalVotes = 0;
+  for (let i = 0; i < flowChildren.length - 1; i += 1) {
+    const prevRect = flowChildren[i].getBoundingClientRect();
+    const nextRect = flowChildren[i + 1].getBoundingClientRect();
+    const verticalGap = nextRect.top - prevRect.bottom;
+    const horizontalGap = nextRect.left - prevRect.right;
+    const sameRowOverlap =
+      Math.min(prevRect.bottom, nextRect.bottom) - Math.max(prevRect.top, nextRect.top) >
+      Math.min(prevRect.height, nextRect.height) * 0.25;
+    if (horizontalGap >= -2 && sameRowOverlap) {
+      horizontalVotes += 1;
+    } else if (verticalGap >= -2) {
+      verticalVotes += 1;
+    } else {
+      const dx = Math.abs((nextRect.left + nextRect.right) / 2 - (prevRect.left + prevRect.right) / 2);
+      const dy = Math.abs((nextRect.top + nextRect.bottom) / 2 - (prevRect.top + prevRect.bottom) / 2);
+      if (dx > dy) {
+        horizontalVotes += 1;
+      } else {
+        verticalVotes += 1;
+      }
+    }
+  }
+
+  return horizontalVotes > verticalVotes ? "horizontal" : "vertical";
+}
+
+function describeSpacingChildShort(child, index) {
+  if (!(child instanceof Element)) {
+    return `第 ${index + 1} 项`;
+  }
+  const text = String(child.textContent || "").replace(/\s+/g, " ").trim();
+  if (text) {
+    return `第 ${index + 1} 项「${truncate(text, 12)}」`;
+  }
+  const tag = child.tagName.toLowerCase();
+  return `第 ${index + 1} 项 <${tag}>`;
+}
+
+function getContainerComputedMainGap(element, axis) {
+  if (!(element instanceof Element)) {
+    return 0;
+  }
+  const styles = window.getComputedStyle(element);
+  const display = styles.display || "";
+  const supportsGap =
+    display === "flex" || display === "inline-flex" || display === "grid" || display === "inline-grid";
+  if (!supportsGap) {
+    return 0;
+  }
+  const rawGap = parsePixelValue(styles.gap, 0);
+  if (axis === "vertical") {
+    return parsePixelValue(styles.rowGap, rawGap);
+  }
+  return parsePixelValue(styles.columnGap, rawGap);
+}
+
+function measureContainerItemSpacings(element) {
+  if (!(element instanceof Element)) {
+    return {
+      children: [],
+      axis: "vertical",
+      isFlex: false,
+      isGrid: false,
+      baseGap: 0,
+      pairs: [],
+      isUniform: false,
+      hasMixedSpacing: false,
+      uniformGap: null,
+      minGap: 0
+    };
+  }
+
+  const styles = window.getComputedStyle(element);
+  const display = styles.display || "";
+  const isFlex = display === "flex" || display === "inline-flex";
+  const isGrid = display === "grid" || display === "inline-grid";
+  const children = getContainerFlowChildren(element);
+  const axis = getContainerSpacingAxis(element, children);
+  const baseGap = getContainerComputedMainGap(element, axis);
+  const pairs = [];
+
+  for (let i = 0; i < children.length - 1; i += 1) {
+    const prev = children[i];
+    const next = children[i + 1];
+    const prevRect = prev.getBoundingClientRect();
+    const nextRect = next.getBoundingClientRect();
+    const distance =
+      axis === "vertical"
+        ? Math.round(nextRect.top - prevRect.bottom)
+        : Math.round(nextRect.left - prevRect.right);
+
+    let bandRect;
+    if (axis === "vertical") {
+      const top = Math.min(prevRect.bottom, nextRect.top);
+      const height = Math.abs(nextRect.top - prevRect.bottom);
+      const left = Math.min(prevRect.left, nextRect.left);
+      const right = Math.max(prevRect.right, nextRect.right);
+      bandRect = {
+        left,
+        top,
+        width: Math.max(0, right - left),
+        height: Math.max(0, height)
+      };
+    } else {
+      const left = Math.min(prevRect.right, nextRect.left);
+      const width = Math.abs(nextRect.left - prevRect.right);
+      const top = Math.min(prevRect.top, nextRect.top);
+      const bottom = Math.max(prevRect.bottom, nextRect.bottom);
+      bandRect = {
+        left,
+        top,
+        width: Math.max(0, width),
+        height: Math.max(0, bottom - top)
+      };
+    }
+
+    pairs.push({
+      index: i,
+      prev,
+      next,
+      distance,
+      bandRect,
+      label: `${i + 1}↔${i + 2}`,
+      tooltip: `${describeSpacingChildShort(prev, i)} 与 ${describeSpacingChildShort(next, i + 1)} 间距`
+    });
+  }
+
+  const isUniform =
+    pairs.length > 0 && pairs.every((pair) => Math.abs(pair.distance - pairs[0].distance) <= 1);
+  const hasMixedSpacing = pairs.length > 1 && !isUniform;
+  const uniformGap = isUniform ? Math.max(0, pairs[0].distance) : null;
+  const minGap = pairs.length ? Math.max(0, Math.min(...pairs.map((pair) => pair.distance))) : 0;
+
+  return {
+    children,
+    axis,
+    isFlex,
+    isGrid,
+    baseGap,
+    pairs,
+    isUniform,
+    hasMixedSpacing,
+    uniformGap,
+    minGap
+  };
+}
+
+function applyNonDestructiveFlexMargins(element, targetDirection, beforeSnapshot) {
+  if (!(element instanceof Element)) {
+    return null;
+  }
+
+  const targetAxis = targetDirection === "column" ? "vertical" : "horizontal";
+  if (!beforeSnapshot || !beforeSnapshot.pairs.length || beforeSnapshot.axis !== targetAxis) {
+    normalizeFlexChildMargins(element);
+    return null;
+  }
+
+  normalizeFlexChildMargins(element);
+  const hasNegative = beforeSnapshot.pairs.some((pair) => pair.distance < 0);
+  const baseGap = hasNegative ? 0 : beforeSnapshot.minGap;
+  element.style.gap = `${baseGap}px`;
+
+  if (beforeSnapshot.hasMixedSpacing || hasNegative) {
+    const mainStartProp = targetAxis === "vertical" ? "marginTop" : "marginLeft";
+    beforeSnapshot.pairs.forEach((pair) => {
+      if (!(pair.next instanceof HTMLElement)) {
+        return;
+      }
+      const remainder = pair.distance - baseGap;
+      if (remainder !== 0) {
+        pair.next.style[mainStartProp] = `${remainder}px`;
+      }
+    });
+  }
+
+  return baseGap;
+}
+
+function setContainerMainGapCss(element, axis, nextGapPx, isWrapped = false) {
+  if (!(element instanceof Element)) {
+    return;
+  }
+  const value = `${Math.max(0, Math.round(nextGapPx))}px`;
+  if (isWrapped) {
+    const mainGapProp = axis === "vertical" ? "rowGap" : "columnGap";
+    element.style[mainGapProp] = value;
+  } else {
+    element.style.gap = value;
+  }
+}
+
+function applyContainerPairSpacing(pairIndex, rawValue, { commit = false, sync = true, forceSyncFocused = false } = {}) {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget) || isTextAdjustTarget(state.adjustTarget)) {
+    return;
+  }
+
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+
+  const info = measureContainerItemSpacings(element);
+  const pair = info.pairs[pairIndex];
+  if (!pair || !(pair.prev instanceof HTMLElement) || !(pair.next instanceof HTMLElement)) {
+    return;
+  }
+
+  const targetPx = Math.round(clampNumber(rawValue, -999, 999, 0));
+  const mainStartProp = info.axis === "vertical" ? "marginTop" : "marginLeft";
+  const mainEndProp = info.axis === "vertical" ? "marginBottom" : "marginRight";
+  const currentValues = getAdjustValues(state.adjustTarget);
+  const isWrapped = currentValues.layoutWrap === true;
+
+  if (info.isFlex || info.isGrid) {
+    const baseGap = info.baseGap;
+    if (targetPx >= 0 && targetPx < baseGap) {
+      setContainerMainGapCss(element, info.axis, targetPx, isWrapped);
+      info.pairs.forEach((other) => {
+        if (!(other.prev instanceof HTMLElement) || !(other.next instanceof HTMLElement)) {
+          return;
+        }
+        other.prev.style[mainEndProp] = "0px";
+        if (other.index === pairIndex) {
+          other.next.style[mainStartProp] = "0px";
+        } else {
+          other.next.style[mainStartProp] = `${other.distance - targetPx}px`;
+        }
+      });
+    } else {
+      pair.prev.style[mainEndProp] = "0px";
+      pair.next.style[mainStartProp] = `${targetPx - baseGap}px`;
+    }
+  } else {
+    pair.prev.style[mainEndProp] = "0px";
+    pair.next.style[mainStartProp] = `${targetPx}px`;
+  }
+
+  refreshAdjustPromptText(state.adjustTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  if (sync) {
+    syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
+  }
+  renderSelectionAndHighlights();
+
+  if (commit) {
+    commitAdjustChanges();
+  } else if (typeof syncHistoryButtons === "function") {
+    syncHistoryButtons();
+  }
+}
+
+function unifyContainerItemSpacings({ targetGap = null, commit = false, sync = true, forceSyncFocused = false } = {}) {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget) || isTextAdjustTarget(state.adjustTarget)) {
+    return;
+  }
+
+  const element = getAdjustTargetElement(state.adjustTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+
+  const info = measureContainerItemSpacings(element);
+  if (!info.pairs.length) {
+    return;
+  }
+
+  if (!state.adjustStyleBaseline) {
+    state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
+  }
+
+  const nextGap =
+    targetGap != null
+      ? Math.round(clampNumber(targetGap, 0, 999, 0))
+      : Math.max(0, info.pairs[0].distance);
+  const currentValues = getAdjustValues(state.adjustTarget);
+  const mainStartProp = info.axis === "vertical" ? "marginTop" : "marginLeft";
+  const mainEndProp = info.axis === "vertical" ? "marginBottom" : "marginRight";
+
+  if (info.isFlex || info.isGrid) {
+    info.pairs.forEach((pair) => {
+      if (pair.prev instanceof HTMLElement) {
+        pair.prev.style[mainEndProp] = "0px";
+      }
+      if (pair.next instanceof HTMLElement) {
+        pair.next.style[mainStartProp] = "0px";
+      }
+    });
+    setContainerMainGapCss(element, info.axis, nextGap, currentValues.layoutWrap === true);
+  } else {
+    info.pairs.forEach((pair) => {
+      if (pair.prev instanceof HTMLElement) {
+        pair.prev.style[mainEndProp] = "0px";
+      }
+      if (pair.next instanceof HTMLElement) {
+        pair.next.style[mainStartProp] = `${nextGap}px`;
+      }
+    });
+  }
+
+  const persistedTarget = ensureAdjustLayerState(state.adjustTarget, currentValues);
+  if (persistedTarget) {
+    persistedTarget.adjustStoredGap = nextGap;
+  }
+
+  refreshAdjustPromptText(state.adjustTarget);
+  syncAssociatedAdjustTargetsFromSource();
+  if (sync) {
+    syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused });
+  }
+  renderSelectionAndHighlights();
+
+  if (commit) {
+    commitAdjustChanges();
+  } else if (typeof syncHistoryButtons === "function") {
+    syncHistoryButtons();
+  }
+}
+
+function toggleAdjustItemSpacings() {
+  if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget) || isTextAdjustTarget(state.adjustTarget)) {
+    return;
+  }
+  const element = getAdjustTargetElement(state.adjustTarget);
+  const info = measureContainerItemSpacings(element);
+  if (!info.pairs.length) {
+    return;
+  }
+  state.adjustItemSpacingsExpanded = !state.adjustItemSpacingsExpanded;
+  state.adjustHoveredSpacingPairIndex = null;
+  syncAdjustPopoverFromTarget(state.adjustTarget);
+  refreshHighlights();
+}
+
+function syncAdjustItemSpacingsControls(target, values, { forceSyncFocused = false } = {}) {
+  const toggle = state.adjustControls?.itemSpacingsToggle;
+  const panel = state.adjustControls?.itemSpacingsPanel;
+  const meta = state.adjustControls?.itemSpacingsMeta;
+  const unifyButton = state.adjustControls?.itemSpacingsUnifyButton;
+  const grid = state.adjustControls?.itemSpacingsGrid;
+  if (!toggle || !panel || !grid) {
+    return;
+  }
+
+  const isUnavailableTarget = !target || isSvgResourceTarget(target) || isTextAdjustTarget(target);
+  const element = isUnavailableTarget ? null : getAdjustTargetElement(target);
+  const info = element instanceof Element ? measureContainerItemSpacings(element) : null;
+  const canUse = Boolean(info && info.pairs.length > 0 && values.spacingMode === "gap");
+
+  if (!canUse && state.adjustItemSpacingsExpanded) {
+    state.adjustItemSpacingsExpanded = false;
+    state.adjustHoveredSpacingPairIndex = null;
+  }
+
+  const expanded = canUse && Boolean(state.adjustItemSpacingsExpanded);
+  const hasMixed = Boolean(canUse && info.hasMixedSpacing);
+
+  toggle.disabled = !canUse;
+  toggle.dataset.state = expanded ? "active" : "inactive";
+  toggle.dataset.mixed = hasMixed ? "true" : "false";
+  toggle.setAttribute("aria-pressed", expanded ? "true" : "false");
+  toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  toggle.title = !canUse
+    ? "需要至少 2 个常规子元素才可逐项调整间距"
+    : hasMixed
+      ? `逐项子元素间距（当前混合，${info.pairs.length} 段）`
+      : `逐项子元素间距（${info.pairs.length} 段）`;
+
+  panel.hidden = !expanded;
+  if (!expanded) {
+    return;
+  }
+
+  if (meta) {
+    const axisLabel = info.axis === "vertical" ? "纵向" : "横向";
+    const layoutHint = info.isFlex ? "Flex" : info.isGrid ? "Grid" : "非 Flex";
+    meta.textContent = `${layoutHint} · ${axisLabel} ${info.pairs.length} 段${hasMixed ? "（混合）" : ""}`;
+  }
+  if (unifyButton) {
+    unifyButton.hidden = !hasMixed;
+  }
+
+  const existingInputs = [...grid.querySelectorAll("[data-adjust-item-spacing-index]")];
+  const needsRebuild = existingInputs.length !== info.pairs.length;
+  if (needsRebuild) {
+    grid.innerHTML = info.pairs
+      .map(
+        (pair) => `
+          <label class="chat-context-picker-adjust-input-row chat-context-picker-adjust-item-spacing-row" data-adjust-item-spacing-row="${pair.index}" title="${escapeHtml(pair.tooltip)}">
+            <span class="chat-context-picker-adjust-item-spacing-label">${pair.label}</span>
+            <span class="chat-context-picker-adjust-input-divider" aria-hidden="true"></span>
+            <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="-999" max="999" step="1" data-chat-context-picker-numeric="true" data-adjust-item-spacing-index="${pair.index}" aria-label="${escapeHtml(pair.tooltip)}" />
+          </label>
+        `
+      )
+      .join("");
+  }
+
+  const rows = grid.querySelectorAll("[data-adjust-item-spacing-row]");
+  rows.forEach((row, index) => {
+    const pair = info.pairs[index];
+    if (!pair) {
+      return;
+    }
+    row.title = pair.tooltip;
+    row.dataset.hovered = state.adjustHoveredSpacingPairIndex === index ? "true" : "false";
+    const input = row.querySelector("[data-adjust-item-spacing-index]");
+    if (input instanceof HTMLInputElement) {
+      input.setAttribute("aria-label", pair.tooltip);
+      syncAdjustInputValue(input, pair.distance, { force: forceSyncFocused });
+    }
+  });
+}
+
+function buildAdjustItemSpacingsPromptLine(target) {
+  if (!target || isSvgResourceTarget(target) || isTextAdjustTarget(target)) {
+    return "";
+  }
+  const element = getAdjustTargetElement(target);
+  if (!(element instanceof Element)) {
+    return "";
+  }
+
+  const info = measureContainerItemSpacings(element);
+  if (!info.pairs.length) {
+    return "";
+  }
+
+  const initialChildren = target.adjustInitialStyle?.children;
+  const childMarginsChanged =
+    Array.isArray(initialChildren) &&
+    initialChildren.some((entry, idx) => {
+      const child =
+        entry?.element instanceof Element && entry.element.parentElement === element
+          ? entry.element
+          : element.children[idx];
+      if (!(child instanceof Element) || !entry.styles) {
+        return false;
+      }
+      return ADJUSTABLE_CHILD_MARGIN_PROPS.some((prop) => (child.style?.[prop] || "") !== (entry.styles?.[prop] || ""));
+    });
+
+  if (!info.hasMixedSpacing && !childMarginsChanged) {
+    return "";
+  }
+
+  const axisLabel = info.axis === "vertical" ? "纵向" : "横向";
+  const detail = info.pairs
+    .map((pair) => `第 ${pair.index + 1}→${pair.index + 2} 项 ${pair.distance}px`)
+    .join("、");
+  const modeHint = info.isFlex
+    ? "Flex 基准 gap + 子元素 margin"
+    : info.isGrid
+      ? "Grid 间距 + 子元素 margin"
+      : "非 Flex 容器，通过子元素 margin 控制";
+  return `子项间距：${detail}（${axisLabel}，${modeHint}）。`;
 }
 
 function isAdjustLayoutProp(prop) {
@@ -5435,12 +5946,19 @@ function getAdjustPromptText(target) {
       bottom: "下"
     }[physicalAlignment.vertical] || physicalAlignment.vertical;
   const persistedTarget = ensureAdjustLayerState(target, values);
+  const spacingInfo =
+    !isTextTarget && !isResourceTarget ? measureContainerItemSpacings(getAdjustTargetElement(persistedTarget)) : null;
+  const itemSpacingsPromptLine = buildAdjustItemSpacingsPromptLine(persistedTarget);
   const mainSpacingLabel =
     values.spacingMode === "auto"
       ? "Auto（space between）"
       : values.spacingMode === "special"
         ? "Special（space around）"
-        : `${values.gap}px`;
+        : spacingInfo?.hasMixedSpacing
+          ? "混合（见下方子项间距）"
+          : values.layoutDirection === "none" && spacingInfo?.isUniform
+            ? `${spacingInfo.uniformGap}px`
+            : `${values.gap}px`;
   const spacingLabel = values.layoutWrap
     ? values.layoutDirection === "column"
       ? `行间距 ${mainSpacingLabel} / 列间距 ${values.crossGap}px`
@@ -5474,6 +5992,9 @@ function getAdjustPromptText(target) {
     lines.push(
       `布局：${directionLabel}，尺寸 ${values.width}px × ${values.height}px${sizeConstraintText}，对齐 ${verticalLabel}${horizontalLabel}，间距 ${spacingLabel}，内边距 上${values.paddingTop}px 右${values.paddingRight}px 下${values.paddingBottom}px 左${values.paddingLeft}px，外边距 上${values.marginTop}px 右${values.marginRight}px 下${values.marginBottom}px 左${values.marginLeft}px。`
     );
+    if (itemSpacingsPromptLine) {
+      lines.push(itemSpacingsPromptLine);
+    }
   }
   if (isTextTarget || isResourceTarget) {
     lines.push(`外观：不透明度 ${values.opacity}%。`);
@@ -7995,26 +8516,41 @@ function syncAdjustPopoverFromTarget(target, { forceSyncFocused = false } = {}) 
     syncAdjustInputValue(state.adjustControls.opacity, values.opacity, { force: forceSyncFocused });
   }
   if (state.adjustControls.gap) {
-    const gapDisplayValue =
-      values.spacingMode === "gap"
-        ? values.gap
+    const targetElement = getAdjustTargetElement(persistedTarget);
+    const spacingInfo =
+      !isSvgResourceTarget(persistedTarget) && !isTextAdjustTarget(persistedTarget) && targetElement instanceof Element
+        ? measureContainerItemSpacings(targetElement)
+        : null;
+    const isMixedGap = values.spacingMode === "gap" && Boolean(spacingInfo?.hasMixedSpacing);
+    const gapDisplayValue = isMixedGap
+      ? ""
+      : values.spacingMode === "gap"
+        ? values.layoutDirection === "none" && spacingInfo?.isUniform
+          ? spacingInfo.uniformGap
+          : values.gap
         : Number.isFinite(persistedTarget?.adjustStoredGap)
           ? persistedTarget.adjustStoredGap
           : values.gap;
     syncAdjustInputValue(state.adjustControls.gap, gapDisplayValue, { force: forceSyncFocused });
+    state.adjustControls.gap.placeholder = isMixedGap ? "混合" : "";
     state.adjustControls.gap.readOnly = values.spacingMode !== "gap";
     state.adjustControls.gap.setAttribute("aria-readonly", values.spacingMode !== "gap" ? "true" : "false");
     state.adjustControls.gap.title =
       values.spacingMode === "gap"
-        ? values.layoutWrap
-          ? values.layoutDirection === "column"
-            ? "纵向行间距（row-gap）"
-            : "横向列间距（column-gap）"
-          : "自定义 gap 间距"
+        ? isMixedGap
+          ? "子元素间距不一致，输入数值可统一间距，或展开右侧按钮逐项调整"
+          : values.layoutWrap
+            ? values.layoutDirection === "column"
+              ? "纵向行间距（row-gap）"
+              : "横向列间距（column-gap）"
+            : values.layoutDirection === "none"
+              ? "非 Flex 容器子元素统一间距"
+              : "自定义 gap 间距"
         : values.spacingMode === "auto"
           ? "当前为 Auto：space-between"
           : "当前为 Special：space-around";
   }
+  syncAdjustItemSpacingsControls(persistedTarget, values, { forceSyncFocused });
   if (state.adjustControls.crossGapRow) {
     state.adjustControls.crossGapRow.hidden = !values.layoutWrap;
   }
@@ -8176,6 +8712,8 @@ function openAdjustPopover(target, anchorRect = null) {
   const initialValues = getAdjustValues(persistedTarget);
   state.adjustPaddingExpanded = false;
   state.adjustMarginExpanded = false;
+  state.adjustItemSpacingsExpanded = false;
+  state.adjustHoveredSpacingPairIndex = null;
   state.adjustBorderRadiusExpanded =
     !isTextAdjustTarget(persistedTarget) &&
     !isSvgResourceTarget(persistedTarget) &&
@@ -8209,6 +8747,8 @@ function closeAdjustPopover({ commit = true } = {}) {
   state.adjustTarget = null;
   state.adjustPaddingExpanded = false;
   state.adjustMarginExpanded = false;
+  state.adjustItemSpacingsExpanded = false;
+  state.adjustHoveredSpacingPairIndex = null;
   state.adjustBorderRadiusExpanded = false;
   state.adjustTargetHighlightPointerActive = false;
   state.adjustTargetHighlightSuppressed = false;
@@ -8233,13 +8773,16 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
     state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
   }
 
-  if (!/flex/.test(window.getComputedStyle(element).display)) {
+  const wasFlex = /flex/.test(window.getComputedStyle(element).display);
+  const beforeSpacing = !wasFlex ? measureContainerItemSpacings(element) : null;
+  if (!wasFlex) {
+    const inferredDirection = beforeSpacing?.axis === "vertical" ? "column" : "row";
     element.style.display = "flex";
     if (!element.style.flexDirection) {
-      element.style.flexDirection = "row";
+      element.style.flexDirection = inferredDirection;
     }
+    applyNonDestructiveFlexMargins(element, element.style.flexDirection.startsWith("column") ? "column" : "row", beforeSpacing);
   }
-  normalizeFlexChildMargins(element);
 
   const isWrapped = currentValues.layoutWrap === true;
   const direction = window.getComputedStyle(element).flexDirection.startsWith("column") ? "column" : "row";
@@ -8418,10 +8961,15 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true, force
     } else {
       const nextDirection = rawValue === "column" ? "column" : "row";
       const keepWrap = currentValues.layoutDirection !== "none" && currentValues.layoutWrap === true;
+      const beforeSpacing = currentValues.layoutDirection === "none" ? measureContainerItemSpacings(element) : null;
       element.style.display = "flex";
       element.style.flexDirection = nextDirection;
       element.style.flexWrap = keepWrap ? "wrap" : "nowrap";
-      normalizeFlexChildMargins(element);
+      if (currentValues.layoutDirection === "none") {
+        applyNonDestructiveFlexMargins(element, nextDirection, beforeSpacing);
+      } else {
+        normalizeFlexChildMargins(element);
+      }
       if (nextDirection === "column") {
         const hAlign = physicalPositionToFlex(currentPhysicalAlignment.horizontal);
         if (!preserveJustifySpacing) {
@@ -8479,22 +9027,48 @@ function applyAdjustControl(prop, rawValue, { commit = false, sync = true, force
     const currentValues = getAdjustValues(state.adjustTarget);
     const persistedTarget = ensureAdjustLayerState(state.adjustTarget, currentValues);
     const nextGap = clampNumber(rawValue, 0, 999, 0);
+    const spacingInfo = measureContainerItemSpacings(element);
     if (persistedTarget) {
       persistedTarget.adjustStoredGap = nextGap;
     }
-    if (getAdjustGapMode(state.adjustTarget) !== "gap") {
-      applyAdjustGapMode("gap", { commit: false });
-    }
-    if (currentValues.layoutWrap) {
-      const isColumn = currentValues.layoutDirection === "column";
-      const mainGapProp = isColumn ? "rowGap" : "columnGap";
-      const crossGapProp = isColumn ? "columnGap" : "rowGap";
-      element.style[mainGapProp] = `${nextGap}px`;
-      if (!element.style[crossGapProp]) {
-        element.style[crossGapProp] = `${clampNumber(currentValues.crossGap, 0, 999, 0)}px`;
-      }
+    if (currentValues.layoutDirection === "none" && !spacingInfo.isGrid && spacingInfo.pairs.length > 0) {
+      const mainStartProp = spacingInfo.axis === "vertical" ? "marginTop" : "marginLeft";
+      const mainEndProp = spacingInfo.axis === "vertical" ? "marginBottom" : "marginRight";
+      spacingInfo.pairs.forEach((pair) => {
+        if (pair.prev instanceof HTMLElement) {
+          pair.prev.style[mainEndProp] = "0px";
+        }
+        if (pair.next instanceof HTMLElement) {
+          pair.next.style[mainStartProp] = `${nextGap}px`;
+        }
+      });
     } else {
-      element.style.gap = `${nextGap}px`;
+      if (getAdjustGapMode(state.adjustTarget) !== "gap") {
+        applyAdjustGapMode("gap", { commit: false });
+      }
+      if (spacingInfo.hasMixedSpacing) {
+        const mainStartProp = spacingInfo.axis === "vertical" ? "marginTop" : "marginLeft";
+        const mainEndProp = spacingInfo.axis === "vertical" ? "marginBottom" : "marginRight";
+        spacingInfo.pairs.forEach((pair) => {
+          if (pair.prev instanceof HTMLElement) {
+            pair.prev.style[mainEndProp] = "0px";
+          }
+          if (pair.next instanceof HTMLElement) {
+            pair.next.style[mainStartProp] = "0px";
+          }
+        });
+      }
+      if (currentValues.layoutWrap) {
+        const isColumn = currentValues.layoutDirection === "column";
+        const mainGapProp = isColumn ? "rowGap" : "columnGap";
+        const crossGapProp = isColumn ? "columnGap" : "rowGap";
+        element.style[mainGapProp] = `${nextGap}px`;
+        if (!element.style[crossGapProp]) {
+          element.style[crossGapProp] = `${clampNumber(currentValues.crossGap, 0, 999, 0)}px`;
+        }
+      } else {
+        element.style.gap = `${nextGap}px`;
+      }
     }
   }
 

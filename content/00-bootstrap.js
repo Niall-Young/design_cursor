@@ -38,6 +38,8 @@ const state = {
   adjustPaddingExpanded: false,
   adjustMarginExpanded: false,
   adjustBorderRadiusExpanded: false,
+  adjustItemSpacingsExpanded: false,
+  adjustHoveredSpacingPairIndex: null,
   hoverLock: null,
   hoverLockSnapshot: null,
   adjustTargetHighlightSuppressed: false,
@@ -407,6 +409,14 @@ const ICONS = {
   strokeWidth: `
     <svg class="mingcute mingcute-border-outer-line" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path fill="currentColor" d="M11.741 16.966a1 1 0 0 1-.607-.466c-.442-.765.297-1.691 1.135-1.466c.254.068.475.238.607.466c.442.765-.297 1.691-1.135 1.466m4-4a1 1 0 0 1-.607-.466c-.442-.765.297-1.691 1.135-1.466c.254.068.475.238.607.466c.442.765-.297 1.691-1.135 1.466m-4 0a1 1 0 0 1-.607-.466c-.442-.765.297-1.691 1.135-1.466c.254.068.475.238.607.466c.442.765-.297 1.691-1.135 1.466m-4 0a1 1 0 0 1-.607-.466c-.442-.765.297-1.691 1.135-1.466c.254.068.475.238.607.466c.442.765-.297 1.691-1.135 1.466m4-4a1 1 0 0 1-.607-.466c-.442-.765.297-1.691 1.135-1.466c.254.068.475.238.607.466c.442.765-.297 1.691-1.135 1.466M21 19.057c-.063 1.1-.843 1.88-1.943 1.943H4.943c-.445-.026-.846-.153-1.198-.435c-.47-.377-.711-.915-.745-1.508V4.943c.026-.445.153-.846.435-1.198c.377-.47.915-.711 1.508-.745h14.114c.593.034 1.131.275 1.508.745c.282.352.409.753.435 1.198ZM5.006 5.006v13.988h13.988V5.006Z"/>
+    </svg>
+  `,
+  itemSpacings: `
+    <svg class="mingcute mingcute-distribute-spacing-vertical-line" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="5" y="4" width="14" height="3.5" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
+      <rect x="5" y="16.5" width="14" height="3.5" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M12 9.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
     </svg>
   `
 };

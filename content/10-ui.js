@@ -445,6 +445,17 @@ function ensureAdjustPopover() {
             <input class="chat-context-picker-adjust-inline-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-adjust-input="crossGap" aria-label="换行间距" title="换行间距" />
           </label>
         </div>
+        <button class="chat-context-picker-adjust-icon-toggle chat-context-picker-adjust-item-spacings-toggle" type="button" data-action="toggle-item-spacings" aria-label="逐项子元素间距" title="逐项子元素间距" aria-pressed="false" aria-expanded="false">
+          <span class="chat-context-picker-adjust-icon-toggle-glyph" aria-hidden="true">${icon("itemSpacings")}</span>
+          <span class="chat-context-picker-adjust-mixed-dot" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="chat-context-picker-adjust-item-spacings" data-adjust-item-spacings hidden>
+        <div class="chat-context-picker-adjust-item-spacings-header">
+          <span class="chat-context-picker-adjust-item-spacings-meta" data-adjust-item-spacings-meta>子项间距</span>
+          <button class="chat-context-picker-adjust-item-spacings-unify" type="button" data-action="unify-item-spacings" title="将所有相邻子元素统一为相同间距">统一间距</button>
+        </div>
+        <div class="chat-context-picker-adjust-item-spacings-grid" data-adjust-item-spacings-grid></div>
       </div>
     </div>
     <div class="chat-context-picker-adjust-divider" data-adjust-divider="layout"></div>
@@ -774,6 +785,16 @@ function ensureAdjustPopover() {
       return;
     }
 
+    if (action === "toggle-item-spacings") {
+      toggleAdjustItemSpacings();
+      return;
+    }
+
+    if (action === "unify-item-spacings") {
+      unifyContainerItemSpacings({ commit: true });
+      return;
+    }
+
     if (action === "toggle-padding-sides") {
       toggleAdjustPaddingSides();
       return;
@@ -1084,7 +1105,9 @@ function ensureAdjustPopover() {
     if (
       event.key === "Enter" &&
       event.target instanceof HTMLInputElement &&
-      (event.target.dataset.adjustInput || event.target.dataset.adjustSizeLimitInput)
+      (event.target.dataset.adjustInput ||
+        event.target.dataset.adjustSizeLimitInput ||
+        event.target.dataset.adjustItemSpacingIndex != null)
     ) {
       event.preventDefault();
       event.target.blur();
@@ -1279,6 +1302,19 @@ function ensureAdjustPopover() {
       const kind = input.dataset.adjustOutlineGap === "stroke" ? "stroke" : "border";
       const layerIndex = kind === "stroke" ? Number.parseInt(input.dataset.strokeIndex || "0", 10) : null;
       updateAdjustOutlineConfig(kind, { gapLength: parsed }, { commit: false, sync: true, layerIndex });
+      return;
+    }
+
+    if (input.dataset.adjustItemSpacingIndex != null) {
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        return;
+      }
+      const pairIndex = Number.parseInt(input.dataset.adjustItemSpacingIndex, 10);
+      if (Number.isInteger(pairIndex) && pairIndex >= 0) {
+        applyContainerPairSpacing(pairIndex, parsed, { commit: false, sync: true });
+      }
       return;
     }
 
@@ -1487,6 +1523,22 @@ function ensureAdjustPopover() {
       return;
     }
 
+    if (input.dataset.adjustItemSpacingIndex != null) {
+      const pairIndex = Number.parseInt(input.dataset.adjustItemSpacingIndex, 10);
+      const trimmed = input.value.trim();
+      const parsed = Number.parseFloat(trimmed);
+      if (!trimmed || !Number.isFinite(parsed)) {
+        if (state.adjustTarget) {
+          syncAdjustPopoverFromTarget(state.adjustTarget, { forceSyncFocused: true });
+        }
+        return;
+      }
+      if (Number.isInteger(pairIndex) && pairIndex >= 0) {
+        applyContainerPairSpacing(pairIndex, parsed, { commit: true, sync: true, forceSyncFocused: true });
+      }
+      return;
+    }
+
     if (input.dataset.adjustSizeLimitInput) {
       applyAdjustSizeLimit(input.dataset.adjustSizeLimitInput, input.value, {
         commit: true,
@@ -1519,6 +1571,57 @@ function ensureAdjustPopover() {
         }
       }
       applyAdjustControl(prop, input.value, { commit: true, sync: true, forceSyncFocused: true });
+    }
+  });
+
+  popover.addEventListener("pointerover", (event) => {
+    const spacingRow = event.target?.closest?.("[data-adjust-item-spacing-row]");
+    if (!spacingRow) {
+      return;
+    }
+    const pairIndex = Number.parseInt(spacingRow.dataset.adjustItemSpacingRow || "-1", 10);
+    if (Number.isInteger(pairIndex) && pairIndex >= 0 && state.adjustHoveredSpacingPairIndex !== pairIndex) {
+      state.adjustHoveredSpacingPairIndex = pairIndex;
+      refreshHighlights();
+    }
+  });
+
+  popover.addEventListener("pointerout", (event) => {
+    const spacingRow = event.target?.closest?.("[data-adjust-item-spacing-row]");
+    if (!spacingRow) {
+      return;
+    }
+    const relatedRow = event.relatedTarget?.closest?.("[data-adjust-item-spacing-row]");
+    if (relatedRow === spacingRow) {
+      return;
+    }
+    if (!relatedRow && state.adjustHoveredSpacingPairIndex !== null) {
+      state.adjustHoveredSpacingPairIndex = null;
+      refreshHighlights();
+    }
+  });
+
+  popover.addEventListener("focusin", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.dataset.adjustItemSpacingIndex != null) {
+      const pairIndex = Number.parseInt(input.dataset.adjustItemSpacingIndex, 10);
+      if (Number.isInteger(pairIndex) && pairIndex >= 0 && state.adjustHoveredSpacingPairIndex !== pairIndex) {
+        state.adjustHoveredSpacingPairIndex = pairIndex;
+        refreshHighlights();
+      }
+    }
+  });
+
+  popover.addEventListener("focusout", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.dataset.adjustItemSpacingIndex != null) {
+      const nextFocused = event.relatedTarget;
+      const staysInPairInput =
+        nextFocused instanceof HTMLInputElement && nextFocused.dataset.adjustItemSpacingIndex != null;
+      if (!staysInPairInput && state.adjustHoveredSpacingPairIndex !== null) {
+        state.adjustHoveredSpacingPairIndex = null;
+        refreshHighlights();
+      }
     }
   });
 
@@ -1583,6 +1686,11 @@ function ensureAdjustPopover() {
     gapRow: popover.querySelector('[data-adjust-gap-row="true"]'),
     crossGapRow: popover.querySelector('[data-adjust-cross-gap-row="true"]'),
     crossGapIcon: popover.querySelector('[data-adjust-cross-gap-icon]'),
+    itemSpacingsToggle: popover.querySelector('[data-action="toggle-item-spacings"]'),
+    itemSpacingsPanel: popover.querySelector('[data-adjust-item-spacings]'),
+    itemSpacingsMeta: popover.querySelector('[data-adjust-item-spacings-meta]'),
+    itemSpacingsUnifyButton: popover.querySelector('[data-action="unify-item-spacings"]'),
+    itemSpacingsGrid: popover.querySelector('[data-adjust-item-spacings-grid]'),
     borderRadius: popover.querySelector('[data-adjust-input="borderRadius"]'),
     borderTopLeftRadius: popover.querySelector('[data-adjust-input="borderTopLeftRadius"]'),
     borderTopRightRadius: popover.querySelector('[data-adjust-input="borderTopRightRadius"]'),

@@ -1484,6 +1484,59 @@ function drawDraggingHandle(clientX, clientY) {
   state.overlayLayer.appendChild(handle);
 }
 
+function drawAdjustItemSpacingOverlays(target) {
+  if (
+    !target ||
+    !state.adjustItemSpacingsExpanded ||
+    typeof measureContainerItemSpacings !== "function" ||
+    typeof getAdjustTargetElement !== "function"
+  ) {
+    return;
+  }
+
+  const element = getAdjustTargetElement(target);
+  if (!(element instanceof Element) || !element.isConnected) {
+    return;
+  }
+
+  const info = measureContainerItemSpacings(element);
+  if (!info.pairs.length) {
+    return;
+  }
+
+  info.pairs.forEach((pair) => {
+    const isActive = state.adjustHoveredSpacingPairIndex === pair.index;
+    const rect = pair.bandRect;
+    if (!rect) {
+      return;
+    }
+
+    const isVertical = info.axis === "vertical";
+    const bandLeft = isVertical ? rect.left : rect.width > 0 ? rect.left : rect.left - 1;
+    const bandTop = isVertical ? (rect.height > 0 ? rect.top : rect.top - 1) : rect.top;
+    const bandWidth = isVertical ? Math.max(rect.width, 2) : Math.max(rect.width, 2);
+    const bandHeight = isVertical ? Math.max(rect.height, 2) : Math.max(rect.height, 2);
+
+    const band = document.createElement("div");
+    band.className = "chat-context-picker-overlay-spacing-band";
+    band.dataset.active = isActive ? "true" : "false";
+    band.style.left = `${bandLeft}px`;
+    band.style.top = `${bandTop}px`;
+    band.style.width = `${bandWidth}px`;
+    band.style.height = `${bandHeight}px`;
+    state.overlayLayer.appendChild(band);
+
+    if (isActive) {
+      const pill = document.createElement("div");
+      pill.className = "chat-context-picker-overlay-spacing-pill";
+      pill.textContent = `${pair.index + 1}↔${pair.index + 2} · ${pair.distance}px`;
+      pill.style.left = `${bandLeft + bandWidth / 2}px`;
+      pill.style.top = `${bandTop + bandHeight / 2}px`;
+      state.overlayLayer.appendChild(pill);
+    }
+  });
+}
+
 function refreshHighlights() {
   ensureOverlayLayer();
   pruneSelectedTargets();
@@ -1508,6 +1561,10 @@ function refreshHighlights() {
 
   if (state.active && state.hoveredTarget && !hasSelectedTarget(state.hoveredTarget)) {
     drawHighlight(state.hoveredTarget, "hover");
+  }
+
+  if (state.selectionMode === "adjust" && state.adjustTarget && state.adjustPopover?.dataset.open === "true") {
+    drawAdjustItemSpacingOverlays(state.adjustTarget);
   }
 
   if (state.selectionMode === "layout") {

@@ -1738,10 +1738,9 @@ input[data-chat-context-picker-number-drag-ready="true"] {
 
 .chat-context-picker-adjust-layout-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--chat-adjust-trailing-width, 26px);
   gap: var(--chat-adjust-gap, 8px);
   align-items: start;
-  padding-right: var(--chat-adjust-trailing-inset, 34px);
   box-sizing: border-box;
 }
 
@@ -1750,6 +1749,144 @@ input[data-chat-context-picker-number-drag-ready="true"] {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+.chat-context-picker-adjust-item-spacings-toggle {
+  position: relative;
+  height: 32px;
+}
+
+.chat-context-picker-adjust-item-spacings-toggle:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.chat-context-picker-adjust-mixed-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #0d99ff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.chat-context-picker-adjust-item-spacings-toggle[data-mixed="true"] .chat-context-picker-adjust-mixed-dot {
+  opacity: 1;
+}
+
+.chat-context-picker-adjust-item-spacings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: var(--chat-adjust-trailing-inset, 34px);
+  box-sizing: border-box;
+}
+
+.chat-context-picker-adjust-item-spacings[hidden] {
+  display: none;
+}
+
+.chat-context-picker-adjust-item-spacings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.chat-context-picker-adjust-item-spacings-meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: #737373;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-context-picker-adjust-item-spacings-unify {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #f0f7ff;
+  color: #0d99ff;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.chat-context-picker-adjust-item-spacings-unify:hover {
+  background: #dff0ff;
+}
+
+.chat-context-picker-adjust-item-spacings-unify[hidden] {
+  display: none;
+}
+
+.chat-context-picker-adjust-item-spacings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 8px;
+}
+
+.chat-context-picker-adjust-item-spacing-row {
+  min-height: 28px;
+  padding: 0 7px;
+}
+
+.chat-context-picker-adjust-item-spacing-row[data-hovered="true"] {
+  border-color: rgba(13, 153, 255, 0.45);
+  background: #f0f7ff;
+}
+
+.chat-context-picker-adjust-item-spacing-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: #666666;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.chat-context-picker-overlay-spacing-band {
+  position: fixed;
+  box-sizing: border-box;
+  pointer-events: none;
+  background: rgba(13, 153, 255, 0.14);
+  border: 1px dashed rgba(13, 153, 255, 0.55);
+  border-radius: 2px;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.chat-context-picker-overlay-spacing-band[data-active="true"] {
+  background: rgba(13, 153, 255, 0.26);
+  border: 1px solid #0d99ff;
+}
+
+.chat-context-picker-overlay-spacing-pill {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #0d99ff;
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(13, 153, 255, 0.28);
 }
 
 .chat-context-picker-adjust-input-row[hidden] {
