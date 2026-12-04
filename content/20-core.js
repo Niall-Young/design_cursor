@@ -27,7 +27,10 @@ function showToast(message) {
 function getElementDescriptor(element) {
   const tag = element.tagName.toLowerCase();
   const id = element.id ? `#${element.id}` : "";
-  const classes = [...element.classList].slice(0, 3).map((item) => `.${item}`).join("");
+  const classes =
+    element.classList && typeof element.classList[Symbol.iterator] === "function"
+      ? [...element.classList].slice(0, 3).map((item) => `.${item}`).join("")
+      : "";
   return `${tag}${id}${classes}`;
 }
 
@@ -233,8 +236,707 @@ function bindAdjustHighlightSuppression(container) {
   );
 }
 
+function isPopupContainerElement(element) {
+  if (!(element instanceof Element) || isChatContextPickerUiNode(element)) {
+    return false;
+  }
+
+  if (element === document.body || element === document.documentElement) {
+    return false;
+  }
+
+  if (element.hasAttribute?.("popover") || element.tagName?.toLowerCase?.() === "dialog") {
+    return true;
+  }
+
+  const role = String(element.getAttribute?.("role") || "").toLowerCase();
+  if (["menu", "menubar", "listbox", "dialog", "alertdialog", "tooltip", "combobox", "tree"].includes(role)) {
+    return true;
+  }
+
+  if (element.getAttribute?.("aria-modal") === "true") {
+    return true;
+  }
+
+  const knownPopupAttrs = [
+    "data-radix-popper-content-wrapper",
+    "data-floating-ui-portal",
+    "data-headlessui-state",
+    "data-popper-placement",
+    "data-tippy-root"
+  ];
+  if (knownPopupAttrs.some((attr) => element.hasAttribute?.(attr))) {
+    return true;
+  }
+
+  const styles = typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+  const position = styles?.position || element.style?.position || "";
+  const isFloatingPosition = position === "fixed" || position === "absolute";
+  const zIndexValue = Number.parseInt(styles?.zIndex || element.style?.zIndex || "", 10);
+  const hasElevatedZIndex = Number.isFinite(zIndexValue) && zIndexValue > 0;
+  const classText = typeof element.className === "string" ? element.className : "";
+  const hasPopupClass = /(?:^|[\s_-])(menu|dropdown|popover|tooltip|popper|context-menu|select-dropdown|flyout|submenu|floating)(?:$|[\s_-])/i.test(classText);
+
+  if (hasPopupClass && (isFloatingPosition || hasElevatedZIndex)) {
+    return true;
+  }
+
+  if (isFloatingPosition && hasElevatedZIndex) {
+    const rect = element.getBoundingClientRect?.();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const isFullViewportShell = rect && rect.width >= vw * 0.96 && rect.height >= vh * 0.96;
+    if (!isFullViewportShell) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function findPopupContainer(node) {
+  const start = node instanceof Element ? node : node?.parentElement;
+  if (!(start instanceof Element)) {
+    return null;
+  }
+
+  let current = start;
+  let matched = null;
+  let depth = 0;
+
+  while (current && current !== document.body && current !== document.documentElement && depth < 16) {
+    if (isPopupContainerElement(current)) {
+      matched = current;
+      // Prefer the outermost floating/semantic popup wrapper so the whole menu stays visible.
+      const role = String(current.getAttribute?.("role") || "").toLowerCase();
+      if (
+        current.hasAttribute?.("data-radix-popper-content-wrapper") ||
+        current.hasAttribute?.("data-floating-ui-portal") ||
+        current.hasAttribute?.("popover") ||
+        role === "dialog" ||
+        role === "menu"
+      ) {
+        break;
+      }
+    }
+    current = current.parentElement;
+    depth += 1;
+  }
+
+  return matched;
+}
+
+function ensureFrozenPopupStyleElement() {
+  if (state.frozenPopupStyleElement?.isConnected) {
+    return state.frozenPopupStyleElement;
+  }
+
+  const existing = document.getElementById?.("chat-context-picker-popup-freeze-style");
+  if (existing) {
+    state.frozenPopupStyleElement = existing;
+    return existing;
+  }
+
+  const style = document.createElement("style");
+  style.id = "chat-context-picker-popup-freeze-style";
+  style.textContent = `
+    [data-chat-context-picker-frozen-popup="true"] {
+      display: var(--chat-context-picker-frozen-display, block) !important;
+      visibility: visible !important;
+      opacity: var(--chat-context-picker-frozen-opacity, 1) !important;
+      pointer-events: auto !important;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+  state.frozenPopupStyleElement = style;
+  return style;
+}
+
+function pinPopupElementVisibility(element) {
+  if (!(element instanceof Element) || isChatContextPickerUiNode(element)) {
+    return null;
+  }
+
+  if (element.dataset?.chatContextPickerFrozenPopup === "true") {
+    return null;
+  }
+
+  ensureFrozenPopupStyleElement();
+  const styles = typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+  const computedDisplay = styles?.display && styles.display !== "none" ? styles.display : "block";
+  const computedOpacity = styles?.opacity && Number.parseFloat(styles.opacity) > 0 ? styles.opacity : "1";
+  const previousFrozenDisplay = element.style?.getPropertyValue?.("--chat-context-picker-frozen-display") || "";
+  const previousFrozenOpacity = element.style?.getPropertyValue?.("--chat-context-picker-frozen-opacity") || "";
+
+  element.dataset.chatContextPickerFrozenPopup = "true";
+  element.style?.setProperty?.("--chat-context-picker-frozen-display", computedDisplay);
+  element.style?.setProperty?.("--chat-context-picker-frozen-opacity", computedOpacity);
+
+  return {
+    element,
+    previousFrozenDisplay,
+    previousFrozenOpacity
+  };
+}
+
+function unpinPopupElementEntry(entry) {
+  if (!entry?.element) {
+    return;
+  }
+
+  delete entry.element.dataset.chatContextPickerFrozenPopup;
+  if (entry.previousFrozenDisplay) {
+    entry.element.style?.setProperty?.("--chat-context-picker-frozen-display", entry.previousFrozenDisplay);
+  } else {
+    entry.element.style?.removeProperty?.("--chat-context-picker-frozen-display");
+  }
+  if (entry.previousFrozenOpacity) {
+    entry.element.style?.setProperty?.("--chat-context-picker-frozen-opacity", entry.previousFrozenOpacity);
+  } else {
+    entry.element.style?.removeProperty?.("--chat-context-picker-frozen-opacity");
+  }
+}
+
+function collectVisiblePopupFreezeCandidates() {
+  const candidates = new Set();
+
+  try {
+    const hovered = [...document.querySelectorAll(":hover")];
+    hovered.forEach((node) => {
+      if (!(node instanceof Element) || isChatContextPickerUiNode(node)) {
+        return;
+      }
+      const popupRoot = findPopupContainer(node);
+      if (popupRoot) {
+        candidates.add(popupRoot);
+      }
+      // Also pin visible floating/popup descendants of hovered triggers (pure CSS :hover menus).
+      if (typeof node.querySelectorAll === "function") {
+        [...node.querySelectorAll("*")].slice(0, 120).forEach((descendant) => {
+          if (isPopupContainerElement(descendant)) {
+            const rect = descendant.getBoundingClientRect?.();
+            if (rect && rect.width > 0 && rect.height > 0) {
+              candidates.add(descendant);
+            }
+          }
+        });
+      }
+    });
+  } catch (error) {
+    // Ignore :hover query errors in minimal DOM test environments.
+  }
+
+  if (document.body && typeof document.body.querySelectorAll === "function") {
+    [...document.body.querySelectorAll("*")].slice(0, 1500).forEach((element) => {
+      if (!isPopupContainerElement(element)) {
+        return;
+      }
+      const rect = element.getBoundingClientRect?.();
+      if (!rect || rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
+      const styles = typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+      if (styles && (styles.display === "none" || styles.visibility === "hidden" || Number.parseFloat(styles.opacity || "1") <= 0)) {
+        return;
+      }
+      candidates.add(element);
+    });
+  }
+
+  return [...candidates].slice(0, 24);
+}
+
+const POPUP_FREEZE_BLOCKED_EVENTS = [
+  "mouseleave",
+  "mouseout",
+  "pointerleave",
+  "pointerout",
+  "focusout",
+  "blur"
+];
+
+function handlePopupFreezeEvent(event) {
+  if (!state.popupFreezeActive && !state.popupEditGuard) {
+    return;
+  }
+
+  if (isChatContextPickerUiNode(event.target)) {
+    return;
+  }
+
+  event.stopPropagation();
+  event.stopImmediatePropagation?.();
+}
+
+function syncPopupFreezeButton() {
+  if (!state.popupFreezeButton) {
+    return;
+  }
+
+  const active = Boolean(state.popupFreezeActive);
+  state.popupFreezeButton.dataset.state = active ? "active" : "inactive";
+  state.popupFreezeButton.setAttribute("aria-pressed", active ? "true" : "false");
+  state.popupFreezeButton.setAttribute("title", active ? "解除弹出层冻结 (Alt+F)" : "冻结弹出层 (Alt+F)");
+  state.popupFreezeButton.setAttribute("aria-label", active ? "解除弹出层冻结" : "冻结弹出层");
+}
+
+function setPopupFreezeActive(active, { autoSwitchToEditMode = false, shouldNotify = true } = {}) {
+  const nextActive = Boolean(active);
+
+  if (nextActive === state.popupFreezeActive) {
+    syncPopupFreezeButton();
+    return state.popupFreezeActive;
+  }
+
+  if (nextActive) {
+    state.popupFreezeActive = true;
+    const candidates = collectVisiblePopupFreezeCandidates();
+    state.frozenPopupEntries = candidates
+      .map((element) => pinPopupElementVisibility(element))
+      .filter(Boolean);
+    POPUP_FREEZE_BLOCKED_EVENTS.forEach((eventType) => {
+      window.addEventListener(eventType, handlePopupFreezeEvent, true);
+    });
+    if (autoSwitchToEditMode && state.selectionMode === "browse" && typeof setSelectionMode === "function") {
+      setSelectionMode(state.lastEditMode || "adjust", false);
+    }
+    syncPopupFreezeButton();
+    if (shouldNotify) {
+      const modeName = MODE_LABELS[state.selectionMode] || "编辑模式";
+      showToast(
+        autoSwitchToEditMode
+          ? `已冻结弹出层并切回${modeName}（Alt+F 解除）`
+          : "已冻结当前弹出层（Alt+F 解除）"
+      );
+    }
+  } else {
+    state.popupFreezeActive = false;
+    POPUP_FREEZE_BLOCKED_EVENTS.forEach((eventType) => {
+      window.removeEventListener(eventType, handlePopupFreezeEvent, true);
+    });
+    state.frozenPopupEntries.forEach(unpinPopupElementEntry);
+    state.frozenPopupEntries = [];
+    syncPopupFreezeButton();
+    if (shouldNotify) {
+      showToast("已解除弹出层冻结");
+    }
+  }
+
+  return state.popupFreezeActive;
+}
+
+function togglePopupFreeze(options = {}) {
+  return setPopupFreezeActive(!state.popupFreezeActive, options);
+}
+
+function getElementChildIndexPath(root, target) {
+  if (!(root instanceof Element) || !(target instanceof Element)) {
+    return null;
+  }
+
+  const path = [];
+  let current = target;
+  while (current && current !== root) {
+    const parent = current.parentElement;
+    if (!parent) {
+      return null;
+    }
+    const index = [...parent.children].indexOf(current);
+    if (index < 0) {
+      return null;
+    }
+    path.unshift(index);
+    current = parent;
+  }
+
+  return current === root ? path : null;
+}
+
+function resolveElementChildIndexPath(root, path) {
+  if (!(root instanceof Element) || !Array.isArray(path)) {
+    return null;
+  }
+
+  let current = root;
+  for (const index of path) {
+    const next = current.children?.[index];
+    if (!(next instanceof Element)) {
+      return null;
+    }
+    current = next;
+  }
+
+  return current;
+}
+
+function createDetachedPopupPreview(popupRoot, targetElement) {
+  if (!(popupRoot instanceof Element) || !(targetElement instanceof Element)) {
+    return null;
+  }
+
+  const rect = popupRoot.getBoundingClientRect?.();
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+
+  const targetPath = getElementChildIndexPath(popupRoot, targetElement);
+  const clone = popupRoot.cloneNode(true);
+  if (!(clone instanceof Element)) {
+    return null;
+  }
+
+  copyComputedStyleTree(popupRoot, clone);
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "chat-context-picker-detached-preview";
+  wrapper.dataset.chatContextPickerUi = "true";
+  wrapper.style.position = "absolute";
+  wrapper.style.left = `${rect.left + window.scrollX}px`;
+  wrapper.style.top = `${rect.top + window.scrollY}px`;
+  wrapper.style.width = `${rect.width}px`;
+  wrapper.style.height = `${rect.height}px`;
+  wrapper.style.margin = "0";
+  wrapper.style.padding = "0";
+  wrapper.style.border = "0";
+  wrapper.style.pointerEvents = "none";
+  wrapper.style.overflow = "visible";
+  wrapper.style.zIndex = "2147483644";
+
+  clone.style.position = "static";
+  clone.style.left = "auto";
+  clone.style.top = "auto";
+  clone.style.right = "auto";
+  clone.style.bottom = "auto";
+  clone.style.margin = "0";
+  clone.style.transform = "none";
+  clone.style.pointerEvents = "none";
+  clone.style.boxSizing = "border-box";
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+
+  wrapper.appendChild(clone);
+  const previewTargetElement = targetPath ? resolveElementChildIndexPath(clone, targetPath) : clone;
+
+  return {
+    wrapper,
+    clone,
+    previewTargetElement: previewTargetElement || clone,
+    mounted: false
+  };
+}
+
+function syncPopupDetachedPreviewFromTarget() {
+  const guard = state.popupEditGuard;
+  if (!guard?.preview?.mounted || !(guard.preview.previewTargetElement instanceof Element) || !(guard.targetElement instanceof Element)) {
+    return;
+  }
+
+  const source = guard.targetElement;
+  const preview = guard.preview.previewTargetElement;
+  if (typeof ADJUSTABLE_STYLE_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_STYLE_PROPS)) {
+    ADJUSTABLE_STYLE_PROPS.forEach((prop) => {
+      if (source.style?.[prop]) {
+        preview.style[prop] = source.style[prop];
+      }
+    });
+  }
+}
+
+function ensureDetachedPopupPreviewMounted(guard) {
+  if (!guard?.preview || guard.preview.mounted) {
+    return;
+  }
+
+  document.documentElement.appendChild(guard.preview.wrapper);
+  guard.preview.mounted = true;
+  syncPopupDetachedPreviewFromTarget();
+}
+
+function checkPopupEditGuardState() {
+  const guard = state.popupEditGuard;
+  if (!guard) {
+    return;
+  }
+
+  const { targetElement, popupRoot } = guard;
+  if (!targetElement.isConnected) {
+    ensureDetachedPopupPreviewMounted(guard);
+    return;
+  }
+
+  const rect = targetElement.getBoundingClientRect?.();
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    const pinTarget = popupRoot?.isConnected ? popupRoot : targetElement;
+    if (!guard.pinnedEntry && pinTarget.isConnected) {
+      guard.pinnedEntry = pinPopupElementVisibility(pinTarget);
+    }
+  }
+}
+
+function beginPopupEditGuard(target) {
+  endPopupEditGuard();
+
+  const targetElement = target ? getTargetElement(target) : null;
+  if (!(targetElement instanceof Element)) {
+    return;
+  }
+
+  captureTargetSnapshot(target);
+  const popupRoot = findPopupContainer(targetElement);
+  const isPopup = Boolean(popupRoot || target.persistedSnapshot?.isPopupDescendant);
+  if (!isPopup) {
+    return;
+  }
+
+  target.preserveDetached = true;
+  const preview = targetElement.isConnected
+    ? createDetachedPopupPreview(popupRoot || targetElement, targetElement)
+    : null;
+
+  const guard = {
+    target,
+    targetElement,
+    popupRoot: popupRoot || targetElement,
+    preview,
+    pinnedEntry: null,
+    observer: null
+  };
+  state.popupEditGuard = guard;
+
+  POPUP_FREEZE_BLOCKED_EVENTS.forEach((eventType) => {
+    window.addEventListener(eventType, handlePopupFreezeEvent, true);
+  });
+
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    const observer = new MutationObserver(() => {
+      checkPopupEditGuardState();
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "class", "hidden", "data-state", "aria-hidden"]
+    });
+    guard.observer = observer;
+  }
+
+  checkPopupEditGuardState();
+}
+
+function endPopupEditGuard() {
+  const guard = state.popupEditGuard;
+  if (!guard) {
+    return;
+  }
+
+  guard.observer?.disconnect?.();
+  if (guard.pinnedEntry) {
+    unpinPopupElementEntry(guard.pinnedEntry);
+  }
+  guard.preview?.wrapper?.remove?.();
+  state.popupEditGuard = null;
+
+  if (!state.popupFreezeActive) {
+    POPUP_FREEZE_BLOCKED_EVENTS.forEach((eventType) => {
+      window.removeEventListener(eventType, handlePopupFreezeEvent, true);
+    });
+  }
+}
+
+function isTargetElementConnected(target) {
+  if (!target) {
+    return false;
+  }
+
+  if (target.kind === "text") {
+    return Boolean(target.node?.isConnected && target.parentElement?.isConnected);
+  }
+
+  return Boolean(target.element?.isConnected);
+}
+
+function isTargetActiveInEditor(target) {
+  if (!target) {
+    return false;
+  }
+
+  return Boolean(
+    (state.adjustTarget && isSameTarget(state.adjustTarget, target)) ||
+      (state.promptTarget && isSameTarget(state.promptTarget, target))
+  );
+}
+
+function hasTargetModifications(target) {
+  if (!target) {
+    return false;
+  }
+
+  return Boolean(
+    (target.promptText || "").trim() ||
+      (target.layoutPromptText || "").trim() ||
+      (target.adjustPromptText || "").trim()
+  );
+}
+
+function shouldPersistDetachedTarget(target) {
+  if (!target) {
+    return false;
+  }
+
+  return Boolean(
+    target.preserveDetached ||
+      target.persistedSnapshot?.isPopupDescendant ||
+      isTargetActiveInEditor(target) ||
+      hasTargetModifications(target) ||
+      (target.adjustPreserveSelection && hasTargetModifications(target))
+  );
+}
+
+function captureTargetSnapshot(target, { force = false } = {}) {
+  const element = target ? getTargetElement(target) : null;
+  if (!(element instanceof Element)) {
+    return target?.persistedSnapshot || null;
+  }
+
+  const existing = target.persistedSnapshot || null;
+  const connected = isTargetElementConnected(target);
+  const rawRect = connected ? element.getBoundingClientRect?.() : null;
+  const hasLiveRect = Boolean(rawRect && rawRect.width > 0 && rawRect.height > 0);
+
+  if (!connected && existing && !force) {
+    return existing;
+  }
+
+  if (!hasLiveRect && existing && !force) {
+    return existing;
+  }
+
+  const liveRect = hasLiveRect
+    ? rawRect
+    : existing?.rect
+      ? {
+          left: existing.rect.x,
+          top: existing.rect.y,
+          right: existing.rect.x + existing.rect.width,
+          bottom: existing.rect.y + existing.rect.height,
+          width: existing.rect.width,
+          height: existing.rect.height,
+          x: existing.rect.x,
+          y: existing.rect.y
+        }
+      : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 };
+
+  const styles = connected && typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+  const popupRoot = connected ? findPopupContainer(element) : null;
+  const isPopupDescendant = Boolean(popupRoot || existing?.isPopupDescendant);
+  const text = truncate(
+    target.kind === "text" ? target.node?.textContent || "" : element.innerText || element.textContent || "",
+    300
+  );
+
+  const snapshot = {
+    kind: target.kind,
+    label: getTargetLabel(target),
+    selector: connected ? cssPath(element) : existing?.selector || cssPath(element),
+    role: element.getAttribute?.("role") || existing?.role || "",
+    ariaLabel: element.getAttribute?.("aria-label") || existing?.ariaLabel || "",
+    text: text || existing?.text || "",
+    html: truncate(element.outerHTML || existing?.html || "", 1200),
+    rect: {
+      x: Math.round(liveRect.x),
+      y: Math.round(liveRect.y),
+      width: Math.round(liveRect.width),
+      height: Math.round(liveRect.height)
+    },
+    pageRect: {
+      left: liveRect.left + window.scrollX,
+      top: liveRect.top + window.scrollY,
+      right: liveRect.right + window.scrollX,
+      bottom: liveRect.bottom + window.scrollY,
+      width: liveRect.width,
+      height: liveRect.height
+    },
+    style: {
+      color: styles?.color || existing?.style?.color || "",
+      backgroundColor: styles?.backgroundColor || existing?.style?.backgroundColor || "",
+      backgroundImage:
+        styles?.backgroundImage && styles.backgroundImage !== "none"
+          ? styles.backgroundImage
+          : existing?.style?.backgroundImage || "",
+      backgroundSize: styles?.backgroundSize || existing?.style?.backgroundSize || "",
+      backgroundPosition: styles?.backgroundPosition || existing?.style?.backgroundPosition || "",
+      boxShadow: styles?.boxShadow || existing?.style?.boxShadow || "none",
+      filter: styles?.filter && styles.filter !== "none" ? styles.filter : existing?.style?.filter || "",
+      backdropFilter:
+        styles?.backdropFilter && styles.backdropFilter !== "none"
+          ? styles.backdropFilter
+          : styles?.webkitBackdropFilter && styles.webkitBackdropFilter !== "none"
+            ? styles.webkitBackdropFilter
+            : existing?.style?.backdropFilter || "",
+      fontSize: styles?.fontSize || existing?.style?.fontSize || "",
+      fontWeight: styles?.fontWeight || existing?.style?.fontWeight || "",
+      borderRadius: styles?.borderRadius || existing?.style?.borderRadius || "",
+      display: styles?.display || existing?.style?.display || "",
+      position: styles?.position || existing?.style?.position || ""
+    },
+    isPopupDescendant,
+    popupDescriptor: popupRoot ? getElementDescriptor(popupRoot) : existing?.popupDescriptor || "",
+    popupSelector: popupRoot ? cssPath(popupRoot) : existing?.popupSelector || ""
+  };
+
+  target.persistedSnapshot = snapshot;
+  if (isPopupDescendant) {
+    target.preserveDetached = true;
+  }
+  if (hasLiveRect) {
+    target.adjustPreservePageRect = snapshot.pageRect;
+  }
+
+  return snapshot;
+}
+
+function getMergedStyleForContext(element, snapshot) {
+  const base = snapshot?.style || {};
+  const inline = element?.style || {};
+  return {
+    color: inline.color || base.color || "",
+    backgroundColor: inline.backgroundColor || base.backgroundColor || "",
+    backgroundImage:
+      inline.backgroundImage && inline.backgroundImage !== "none"
+        ? inline.backgroundImage
+        : base.backgroundImage || "",
+    backgroundSize: inline.backgroundSize || base.backgroundSize || "",
+    backgroundPosition: inline.backgroundPosition || base.backgroundPosition || "",
+    boxShadow: inline.boxShadow || base.boxShadow || "none",
+    filter: inline.filter && inline.filter !== "none" ? inline.filter : base.filter || "",
+    backdropFilter:
+      inline.backdropFilter && inline.backdropFilter !== "none"
+        ? inline.backdropFilter
+        : base.backdropFilter || "",
+    fontSize: inline.fontSize || base.fontSize || "",
+    fontWeight: inline.fontWeight || base.fontWeight || "",
+    borderRadius: inline.borderRadius || base.borderRadius || "",
+    display: inline.display || base.display || "",
+    position: inline.position || base.position || ""
+  };
+}
+
+function isTargetDetachedOrHidden(target) {
+  if (!target) {
+    return true;
+  }
+
+  if (!isTargetElementConnected(target)) {
+    return true;
+  }
+
+  const element = getTargetElement(target);
+  const rect = element?.getBoundingClientRect?.();
+  return !rect || rect.width <= 0 || rect.height <= 0;
+}
+
 function isChatContextPickerUiNode(node) {
-  if (!(node instanceof Node)) {
+  if (!node || (typeof Node === "function" ? !(node instanceof Node) : typeof node !== "object")) {
     return false;
   }
 
@@ -453,6 +1155,7 @@ function clearHoverLockSnapshot() {
 }
 
 function syncHoverLockMirrorFromTarget() {
+  syncPopupDetachedPreviewFromTarget();
   const lock = state.hoverLock;
   if (!lock?.mirror?.clone || !(lock.targetElement instanceof Element)) {
     return;
@@ -711,7 +1414,10 @@ function cssPath(element) {
       break;
     }
 
-    const classNames = [...current.classList].slice(0, 2);
+    const classNames =
+      current.classList && typeof current.classList[Symbol.iterator] === "function"
+        ? [...current.classList].slice(0, 2)
+        : [];
     if (classNames.length) {
       selector += classNames.map((name) => `.${CSS.escape(name)}`).join("");
     } else if (current.parentElement) {
@@ -754,16 +1460,46 @@ function getTargetClientRects(target) {
   if (target.kind === "text") {
     if (shouldUseTextAdjustmentBox(target)) {
       const element = getTargetElement(target);
-      const rect = element?.getBoundingClientRect?.();
+      const rect = element?.isConnected ? element.getBoundingClientRect?.() : null;
       if (rect && rect.width > 0 && rect.height > 0) {
         return [rect];
       }
     }
-    return getTextNodeClientRects(target.node);
+    const textRects = getTextNodeClientRects(target.node);
+    if (textRects.length) {
+      return textRects;
+    }
+    if (isTargetActiveInEditor(target)) {
+      const pageRect = target.persistedSnapshot?.pageRect || target.adjustPreservePageRect;
+      if (pageRect && pageRect.width > 0 && pageRect.height > 0) {
+        return [
+          {
+            left: pageRect.left - window.scrollX,
+            top: pageRect.top - window.scrollY,
+            right: pageRect.right - window.scrollX,
+            bottom: pageRect.bottom - window.scrollY,
+            width: pageRect.width,
+            height: pageRect.height,
+            x: pageRect.left - window.scrollX,
+            y: pageRect.top - window.scrollY
+          }
+        ];
+      }
+    }
+    return [];
   }
 
   let element = target.element;
-  let rect = element.getBoundingClientRect();
+  let rect = element?.isConnected ? element.getBoundingClientRect() : { width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0 };
+  if (
+    (rect.width <= 0 || rect.height <= 0) &&
+    state.popupEditGuard?.targetElement === target.element &&
+    state.popupEditGuard?.preview?.mounted &&
+    state.popupEditGuard.preview.previewTargetElement instanceof Element
+  ) {
+    rect = state.popupEditGuard.preview.previewTargetElement.getBoundingClientRect();
+  }
+
   if (
     (rect.width <= 0 || rect.height <= 0) &&
     state.hoverLock?.targetElement === target.element &&
@@ -773,17 +1509,20 @@ function getTargetClientRects(target) {
     rect = element.getBoundingClientRect();
   }
 
-  if ((rect.width <= 0 || rect.height <= 0) && target.adjustPreservePageRect) {
-    rect = {
-      left: target.adjustPreservePageRect.left - window.scrollX,
-      top: target.adjustPreservePageRect.top - window.scrollY,
-      right: target.adjustPreservePageRect.right - window.scrollX,
-      bottom: target.adjustPreservePageRect.bottom - window.scrollY,
-      width: target.adjustPreservePageRect.width,
-      height: target.adjustPreservePageRect.height,
-      x: target.adjustPreservePageRect.left - window.scrollX,
-      y: target.adjustPreservePageRect.top - window.scrollY
-    };
+  if ((rect.width <= 0 || rect.height <= 0) && isTargetActiveInEditor(target)) {
+    const pageRect = target.persistedSnapshot?.pageRect || target.adjustPreservePageRect;
+    if (pageRect && pageRect.width > 0 && pageRect.height > 0) {
+      rect = {
+        left: pageRect.left - window.scrollX,
+        top: pageRect.top - window.scrollY,
+        right: pageRect.right - window.scrollX,
+        bottom: pageRect.bottom - window.scrollY,
+        width: pageRect.width,
+        height: pageRect.height,
+        x: pageRect.left - window.scrollX,
+        y: pageRect.top - window.scrollY
+      };
+    }
   }
 
   if (rect.width <= 0 || rect.height <= 0) {
@@ -931,10 +1670,59 @@ function isElementTarget(target) {
 
 function targetToContext(target, index) {
   const element = getTargetElement(target);
-  const styles = window.getComputedStyle(element);
-  const rect = mergeRects(getTargetClientRects(target)) || element.getBoundingClientRect();
+  const connected =
+    typeof isTargetElementConnected === "function"
+      ? isTargetElementConnected(target)
+      : target.kind === "text"
+        ? Boolean(target.node?.isConnected !== false && target.parentElement?.isConnected !== false)
+        : Boolean(element?.isConnected !== false);
+  const liveRect = mergeRects(getTargetClientRects(target)) || (connected ? element.getBoundingClientRect() : null);
+  const hasLiveGeometry = Boolean(connected && liveRect && liveRect.width > 0 && liveRect.height > 0);
+  const snapshot =
+    typeof captureTargetSnapshot === "function"
+      ? hasLiveGeometry
+        ? captureTargetSnapshot(target)
+        : target.persistedSnapshot || captureTargetSnapshot(target, { force: true })
+      : target.persistedSnapshot || null;
+  const styles = hasLiveGeometry || !snapshot ? window.getComputedStyle(element) : null;
+  const mergedStyle =
+    hasLiveGeometry || !snapshot
+      ? {
+          color: styles.color,
+          backgroundColor: styles.backgroundColor,
+          backgroundImage: styles.backgroundImage && styles.backgroundImage !== "none" ? styles.backgroundImage : "",
+          backgroundSize: styles.backgroundSize || "",
+          backgroundPosition: styles.backgroundPosition || "",
+          boxShadow: styles.boxShadow,
+          filter: styles.filter && styles.filter !== "none" ? styles.filter : "",
+          backdropFilter:
+            styles.backdropFilter && styles.backdropFilter !== "none"
+              ? styles.backdropFilter
+              : styles.webkitBackdropFilter && styles.webkitBackdropFilter !== "none"
+                ? styles.webkitBackdropFilter
+                : "",
+          fontSize: styles.fontSize,
+          fontWeight: styles.fontWeight,
+          borderRadius: styles.borderRadius,
+          display: styles.display,
+          position: styles.position
+        }
+      : typeof getMergedStyleForContext === "function"
+        ? getMergedStyleForContext(element, snapshot)
+        : snapshot.style;
+  const rect =
+    hasLiveGeometry || !snapshot
+      ? {
+          x: Math.round((liveRect || { x: 0 }).x),
+          y: Math.round((liveRect || { y: 0 }).y),
+          width: Math.round((liveRect || { width: 0 }).width),
+          height: Math.round((liveRect || { height: 0 }).height)
+        }
+      : snapshot?.rect || { x: 0, y: 0, width: 0, height: 0 };
   const text = truncate(
-    target.kind === "text" ? target.node.textContent || "" : element.innerText || element.textContent || "",
+    (target.kind === "text" ? target.node?.textContent || "" : element.innerText || element.textContent || "") ||
+      snapshot?.text ||
+      "",
     300
   );
   const instructionParts = getTargetInstructionParts(target);
@@ -947,38 +1735,17 @@ function targetToContext(target, index) {
     layoutPrompt: instructionParts.layoutPrompt,
     adjustPrompt: instructionParts.adjustPrompt,
     layoutIdentity: state.layoutCopies.get(element) || "原页面元素",
-    selector: cssPath(element),
-    label: getTargetLabel(target),
-    role: element.getAttribute("role") || "",
-    ariaLabel: element.getAttribute("aria-label") || "",
+    selector: hasLiveGeometry || !snapshot ? cssPath(element) : snapshot?.selector || cssPath(element),
+    label: hasLiveGeometry || !snapshot ? getTargetLabel(target) : snapshot?.label || getTargetLabel(target),
+    role: element.getAttribute("role") || snapshot?.role || "",
+    ariaLabel: element.getAttribute("aria-label") || snapshot?.ariaLabel || "",
     text,
-    html: truncate(element.outerHTML, 1200),
-    rect: {
-      x: Math.round(rect.x),
-      y: Math.round(rect.y),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height)
-    },
-    style: {
-      color: styles.color,
-      backgroundColor: styles.backgroundColor,
-      backgroundImage: styles.backgroundImage && styles.backgroundImage !== "none" ? styles.backgroundImage : "",
-      backgroundSize: styles.backgroundSize || "",
-      backgroundPosition: styles.backgroundPosition || "",
-      boxShadow: styles.boxShadow,
-      filter: styles.filter && styles.filter !== "none" ? styles.filter : "",
-      backdropFilter:
-        styles.backdropFilter && styles.backdropFilter !== "none"
-          ? styles.backdropFilter
-          : styles.webkitBackdropFilter && styles.webkitBackdropFilter !== "none"
-            ? styles.webkitBackdropFilter
-            : "",
-      fontSize: styles.fontSize,
-      fontWeight: styles.fontWeight,
-      borderRadius: styles.borderRadius,
-      display: styles.display,
-      position: styles.position
-    }
+    html: truncate((element.outerHTML || snapshot?.html || ""), 1200),
+    rect,
+    style: mergedStyle,
+    isPopupDescendant: Boolean(snapshot?.isPopupDescendant),
+    popupDescriptor: snapshot?.popupDescriptor || "",
+    detached: Boolean(snapshot && !hasLiveGeometry)
   };
 }
 
@@ -1012,13 +1779,25 @@ function renderSelection() {
   state.list.innerHTML = state.selectedTargets
     .map((target, index) => {
       const rect = mergeRects(getTargetClientRects(target));
-      const displayRect = rect || getTargetElement(target).getBoundingClientRect();
+      const detached = isTargetDetachedOrHidden(target);
+      const snapshot = target.persistedSnapshot;
+      const displayRect =
+        rect ||
+        (detached && snapshot?.rect) ||
+        getTargetElement(target).getBoundingClientRect();
       const kindLabel = target.kind === "text" ? "文本片段" : "元素";
+      const displayLabel = detached && snapshot?.label ? snapshot.label : getTargetLabel(target);
+      const displaySelector = detached && snapshot?.selector ? snapshot.selector : cssPath(getTargetElement(target));
+      const statusBadge = detached
+        ? '<span class="chat-context-picker-item-status-badge">弹出层已收起</span>'
+        : snapshot?.isPopupDescendant
+          ? '<span class="chat-context-picker-item-status-badge">弹出层</span>'
+          : "";
 
       return `
         <div class="chat-context-picker-item">
           <div class="chat-context-picker-item-top">
-            <div class="chat-context-picker-item-label">${index + 1}. ${escapeHtml(getTargetLabel(target))}</div>
+            <div class="chat-context-picker-item-label">${index + 1}. ${escapeHtml(displayLabel)}${statusBadge}</div>
             <div class="chat-context-picker-item-actions">
               <button class="chat-context-picker-item-icon-button" type="button" data-action="remove-item" data-index="${index}" aria-label="删除条目" title="删除条目">
                 <span class="chat-context-picker-item-icon">${icon("trash")}</span>
@@ -1030,7 +1809,7 @@ function renderSelection() {
           </div>
           ${buildSelectionItemPromptMarkup(target)}
           <div class="chat-context-picker-item-meta">${kindLabel} · ${Math.round(displayRect.width)} × ${Math.round(displayRect.height)}</div>
-          <div class="chat-context-picker-item-meta">${escapeHtml(truncate(cssPath(getTargetElement(target)), 180))}</div>
+          <div class="chat-context-picker-item-meta">${escapeHtml(truncate(displaySelector, 180))}</div>
         </div>
       `;
     })
@@ -1038,7 +1817,21 @@ function renderSelection() {
 }
 
 function cloneTarget(target) {
-  return target ? { ...target } : target;
+  if (!target) {
+    return target;
+  }
+
+  return {
+    ...target,
+    persistedSnapshot: target.persistedSnapshot
+      ? {
+          ...target.persistedSnapshot,
+          rect: target.persistedSnapshot.rect ? { ...target.persistedSnapshot.rect } : undefined,
+          pageRect: target.persistedSnapshot.pageRect ? { ...target.persistedSnapshot.pageRect } : undefined,
+          style: target.persistedSnapshot.style ? { ...target.persistedSnapshot.style } : undefined
+        }
+      : target.persistedSnapshot
+  };
 }
 
 function snapshotSelection() {

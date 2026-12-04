@@ -137,6 +137,7 @@ function updateLastPointerPosition(clientX, clientY) {
 
 function replaceSingleSelectionTarget(target) {
   pruneSelectedTargets();
+  captureTargetSnapshot(target);
   const previous = snapshotSelection();
   state.selectedTargets = [target];
   if (isElementTarget(target)) {
@@ -205,8 +206,15 @@ function toggleTargetSelection(target) {
     state.selectedTargets.splice(index, 1);
     showToast(target.kind === "text" ? "已移除文本" : "已移除元素");
   } else {
-    state.selectedTargets.push(target);
-    showToast(target.kind === "text" ? "已添加文本" : "已添加元素");
+    const detachedMatch = findDetachedPersistedMatch(target);
+    if (detachedMatch) {
+      rebindPersistedTarget(detachedMatch, target);
+      showToast("已重新关联已持久化弹出层目标");
+    } else {
+      captureTargetSnapshot(target);
+      state.selectedTargets.push(target);
+      showToast(target.kind === "text" ? "已添加文本" : "已添加元素");
+    }
   }
 
   if (isSameTarget(state.hoveredTarget, target)) {
@@ -227,9 +235,20 @@ function toggleTargetSelection(target) {
 function addTargetSelection(target) {
   pruneSelectedTargets();
   if (hasSelectedTarget(target)) {
-    return findSelectedTarget(target) || target;
+    const existing = findSelectedTarget(target) || target;
+    captureTargetSnapshot(existing);
+    return existing;
   }
 
+  const detachedMatch = findDetachedPersistedMatch(target);
+  if (detachedMatch) {
+    rebindPersistedTarget(detachedMatch, target);
+    renderSelection();
+    refreshHighlights();
+    return detachedMatch;
+  }
+
+  captureTargetSnapshot(target);
   const previous = snapshotSelection();
   state.selectedTargets.push(target);
   if (!areSelectionsEqual(previous, state.selectedTargets)) {
@@ -245,6 +264,23 @@ function toggleSelectionWithDirectEditor(target, mode) {
   const existingIndex = state.selectedTargets.findIndex((item) => isSameTarget(item, target));
   if (existingIndex >= 0) {
     removeSelectionAtIndex(existingIndex);
+    return;
+  }
+
+  const detachedMatch = findDetachedPersistedMatch(target);
+  if (detachedMatch) {
+    const reboundTarget = rebindPersistedTarget(detachedMatch, target);
+    state.hoveredTarget = null;
+    state.hoveredSelectedTarget = reboundTarget;
+    renderSelection();
+    refreshHighlights();
+    if (mode === "adjust") {
+      openAdjustPopover(reboundTarget);
+      showToast("已重新关联弹出层目标并打开调整面板");
+      return;
+    }
+    openPromptPopover(reboundTarget);
+    showToast("已重新关联弹出层目标并打开输入面板");
     return;
   }
 
@@ -406,6 +442,11 @@ function buildClipboardPayloadForTargets(targets) {
       `- 标签描述：${item.label}`,
       `- 选择清单编号：${item.index}`,
       ...(item.layoutPrompt ? [`- 布局身份：${item.layoutIdentity}`] : []),
+      ...(item.isPopupDescendant
+        ? [
+            `- 所属弹出层：${item.popupDescriptor || "临时弹出层"}${item.detached ? "（已收起，已持久化记录）" : ""}`
+          ]
+        : []),
       `- 选择器：${item.selector || "不可用"}`,
       `- 角色：${item.role || "无"}`,
       `- Aria 标签：${item.ariaLabel || "无"}`,
@@ -597,6 +638,7 @@ function handlePointerDown(event) {
   state.layoutDeepSelectKeyPressed = isLayoutDeepSelectEvent(event);
 
   const modeButton = event.target instanceof Element ? event.target.closest('#chat-context-picker-toolbar [data-action="set-mode"]') : null;
+  const toolbarButton = event.target instanceof Element ? event.target.closest("#chat-context-picker-toolbar [data-action]") : null;
 
   const numberInput = resolveNumberInputTarget(event.target);
   if (event.altKey && numberInput instanceof HTMLInputElement && beginNumberInputDrag(numberInput, event)) {
@@ -654,11 +696,9 @@ function handlePointerDown(event) {
   }
 
   if (isToolbarElement(event.target)) {
-    if (modeButton) {
+    if (modeButton || toolbarButton) {
       event.preventDefault();
     }
-    event.stopPropagation();
-    event.stopImmediatePropagation?.();
     return;
   }
 
@@ -799,6 +839,25 @@ function updateLayoutDragSession(event) {
   return dropPlan;
 }
 
+function handleMouseEventShield(event) {
+  if (!state.active) {
+    return;
+  }
+
+  if (isToolbarElement(event.target) || isChatContextPickerUiNode(event.target)) {
+    return;
+  }
+
+  if (
+    Date.now() < state.suppressClickUntil ||
+    isPromptOpen() ||
+    isAdjustOpen() ||
+    state.selectionMode !== "browse"
+  ) {
+    consumeInteractionEvent(event);
+  }
+}
+
 function handleClick(event) {
   if (!state.active) {
     return;
@@ -897,13 +956,15 @@ function activatePicker() {
   setListOpen(false);
   renderSelection();
   setSelectedHighlightsVisible(true);
-  document.addEventListener("pointermove", handlePointerMove, true);
-  document.addEventListener("pointerdown", handlePointerDown, true);
-  document.addEventListener("pointerup", handlePointerUp, true);
-  document.addEventListener("pointercancel", handlePointerUp, true);
-  document.addEventListener("click", handleClick, true);
-  document.addEventListener("keydown", handleKeyDown, true);
-  document.addEventListener("keyup", handleKeyUp, true);
+  window.addEventListener("pointermove", handlePointerMove, true);
+  window.addEventListener("pointerdown", handlePointerDown, true);
+  window.addEventListener("pointerup", handlePointerUp, true);
+  window.addEventListener("pointercancel", handlePointerUp, true);
+  window.addEventListener("mousedown", handleMouseEventShield, true);
+  window.addEventListener("mouseup", handleMouseEventShield, true);
+  window.addEventListener("click", handleClick, true);
+  window.addEventListener("keydown", handleKeyDown, true);
+  window.addEventListener("keyup", handleKeyUp, true);
   window.addEventListener("scroll", handleViewportChange, true);
   window.addEventListener("resize", handleViewportChange, true);
   window.addEventListener("blur", handleWindowBlur);
@@ -922,17 +983,21 @@ function deactivatePicker() {
   setListOpen(false);
   closePromptPopover();
   closeAdjustPopover();
+  endPopupEditGuard();
+  setPopupFreezeActive(false, { shouldNotify: false });
   finishNumberInputDrag();
   clearNumberInputHoverState();
   cleanupDragSessionArtifacts(state.dragSession);
   state.dragSession = null;
-  document.removeEventListener("pointermove", handlePointerMove, true);
-  document.removeEventListener("pointerdown", handlePointerDown, true);
-  document.removeEventListener("pointerup", handlePointerUp, true);
-  document.removeEventListener("pointercancel", handlePointerUp, true);
-  document.removeEventListener("click", handleClick, true);
-  document.removeEventListener("keydown", handleKeyDown, true);
-  document.removeEventListener("keyup", handleKeyUp, true);
+  window.removeEventListener("pointermove", handlePointerMove, true);
+  window.removeEventListener("pointerdown", handlePointerDown, true);
+  window.removeEventListener("pointerup", handlePointerUp, true);
+  window.removeEventListener("pointercancel", handlePointerUp, true);
+  window.removeEventListener("mousedown", handleMouseEventShield, true);
+  window.removeEventListener("mouseup", handleMouseEventShield, true);
+  window.removeEventListener("click", handleClick, true);
+  window.removeEventListener("keydown", handleKeyDown, true);
+  window.removeEventListener("keyup", handleKeyUp, true);
   window.removeEventListener("scroll", handleViewportChange, true);
   window.removeEventListener("resize", handleViewportChange, true);
   window.removeEventListener("blur", handleWindowBlur);
@@ -976,6 +1041,18 @@ function handleKeyDown(event) {
     event.metaKey || event.ctrlKey || event.key === "Meta" || event.key === "Control"
   );
 
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    (event.code === "KeyF" || event.key.toLowerCase() === "f") &&
+    !isTextEntryTarget(event.target)
+  ) {
+    consumeInteractionEvent(event);
+    togglePopupFreeze({ autoSwitchToEditMode: true });
+    return;
+  }
+
   if (event.key === "Escape") {
     event.preventDefault();
     if (isPromptOpen()) {
@@ -988,6 +1065,8 @@ function handleKeyDown(event) {
     }
     if (state.listOpen) {
       setListOpen(false);
+    } else if (state.popupFreezeActive) {
+      setPopupFreezeActive(false);
     } else {
       deactivatePicker();
     }

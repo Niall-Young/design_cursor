@@ -6034,6 +6034,10 @@ function refreshAdjustPromptText(target) {
   const promptText = getAdjustPromptText(persistedTarget);
   persistedTarget.adjustPromptText = promptText;
   persistedTarget.adjustPreserveSelection = true;
+  persistedTarget.preserveDetached = true;
+  if (typeof captureTargetSnapshot === "function") {
+    captureTargetSnapshot(persistedTarget);
+  }
   const rect = mergeRects(getTargetClientRects(persistedTarget));
   if (rect) {
     persistedTarget.adjustPreserveRect = rect;
@@ -6050,6 +6054,10 @@ function refreshAdjustPromptText(target) {
   if (selectedTarget) {
     selectedTarget.adjustPromptText = promptText;
     selectedTarget.adjustPreserveSelection = true;
+    selectedTarget.preserveDetached = true;
+    if (persistedTarget.persistedSnapshot) {
+      selectedTarget.persistedSnapshot = persistedTarget.persistedSnapshot;
+    }
     if (rect) {
       selectedTarget.adjustPreserveRect = rect;
       selectedTarget.adjustPreservePageRect = persistedTarget.adjustPreservePageRect;
@@ -8700,6 +8708,9 @@ function openAdjustPopover(target, anchorRect = null) {
   closeShadowPopover();
 
   const persistedTarget = findSelectedTarget(target) || target;
+  if (typeof captureTargetSnapshot === "function") {
+    captureTargetSnapshot(persistedTarget);
+  }
   if (!hasPersistedAdjustLayerState(persistedTarget)) {
     hydrateAdjustLayerState(persistedTarget);
   } else {
@@ -8708,6 +8719,9 @@ function openAdjustPopover(target, anchorRect = null) {
   setAdjustPromptBaselines(persistedTarget);
   state.adjustTarget = persistedTarget;
   beginHoverLockForAdjustTarget(persistedTarget);
+  if (typeof beginPopupEditGuard === "function") {
+    beginPopupEditGuard(persistedTarget);
+  }
   state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(persistedTarget));
   const initialValues = getAdjustValues(persistedTarget);
   state.adjustPaddingExpanded = false;
@@ -8742,6 +8756,9 @@ function closeAdjustPopover({ commit = true } = {}) {
   closeGapMenu();
   closeFillPopover();
   closeShadowPopover();
+  if (typeof endPopupEditGuard === "function") {
+    endPopupEditGuard();
+  }
   endHoverLock();
   state.adjustPopover.dataset.open = "false";
   state.adjustTarget = null;

@@ -16,6 +16,12 @@ const state = {
   lastPointerClientX: null,
   lastPointerClientY: null,
   selectionMode: "adjust",
+  lastEditMode: "adjust",
+  popupFreezeActive: false,
+  popupFreezeButton: null,
+  frozenPopupEntries: [],
+  frozenPopupStyleElement: null,
+  popupEditGuard: null,
   toolbar: null,
   list: null,
   countLabel: null,
@@ -417,6 +423,11 @@ const ICONS = {
       <rect x="5" y="16.5" width="14" height="3.5" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
       <path d="M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
       <path d="M12 9.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+  `,
+  pin: `
+    <svg class="mingcute mingcute-pin-line" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 4.5L19.5 9.5M15.5 5.5L9.8 11.2a3 3 0 0 0-3.3.6l-.7.7l5.7 5.7l.7-.7a3 3 0 0 0 .6-3.3l5.7-5.7M9 15l-5 5"/>
     </svg>
   `
 };

@@ -1,4 +1,18 @@
 // Build the toolbar and editor surfaces that the later runtime wires up.
+function isolatePickerSurfaceEvents(surface) {
+  if (!surface || surface.dataset.chatContextPickerSurfaceIsolated === "true") {
+    return;
+  }
+
+  surface.dataset.chatContextPickerSurfaceIsolated = "true";
+  const stopBubble = (event) => {
+    event.stopPropagation();
+  };
+  ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach((eventType) => {
+    surface.addEventListener(eventType, stopBubble);
+  });
+}
+
 function findBulkSelectableInput(target) {
   if (!(target instanceof Element)) {
     return null;
@@ -133,6 +147,9 @@ function ensureToolbar() {
       <button class="chat-context-picker-tool-button" type="button" data-action="set-mode" data-mode="select" aria-label="输入模式" title="输入模式">
         <span class="chat-context-picker-tool-icon">${icon("select")}</span>
       </button>
+      <button class="chat-context-picker-tool-button" type="button" data-action="toggle-popup-freeze" data-state="inactive" aria-pressed="false" aria-label="冻结弹出层" title="冻结弹出层 (Alt+F)">
+        <span class="chat-context-picker-tool-icon">${icon("pin")}</span>
+      </button>
       <button class="chat-context-picker-tool-button chat-context-picker-tool-button-list" type="button" data-action="toggle-list" aria-label="查看选择列表" title="查看选择列表">
         <span class="chat-context-picker-tool-icon">${icon("list")}</span>
         <span class="chat-context-picker-count-badge" id="chat-context-picker-count-badge">0</span>
@@ -157,9 +174,7 @@ function ensureToolbar() {
       return;
     }
 
-    if (actionTarget.dataset.action === "set-mode") {
-      event.preventDefault();
-    }
+    event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation?.();
   };
@@ -221,12 +236,18 @@ function ensureToolbar() {
       return;
     }
 
+    if (action === "toggle-popup-freeze") {
+      togglePopupFreeze({ autoSwitchToEditMode: true });
+      return;
+    }
+
     if (action === "close") {
       deactivatePicker();
     }
   });
 
   document.documentElement.appendChild(toolbar);
+  isolatePickerSurfaceEvents(toolbar);
   state.toolbar = toolbar;
   state.list = toolbar.querySelector("#chat-context-picker-list");
   state.countLabel = toolbar.querySelector("#chat-context-picker-count");
@@ -236,10 +257,12 @@ function ensureToolbar() {
   state.clearButton = toolbar.querySelector('[data-action="clear"]');
   state.undoButton = toolbar.querySelector('[data-action="undo-selection"]');
   state.redoButton = toolbar.querySelector('[data-action="redo-selection"]');
+  state.popupFreezeButton = toolbar.querySelector('[data-action="toggle-popup-freeze"]');
   state.modeButtons = [...toolbar.querySelectorAll('[data-action="set-mode"]')];
 
   renderSelection();
   setSelectionMode(state.selectionMode, false);
+  syncPopupFreezeButton();
   setListOpen(false);
 }
 
@@ -287,6 +310,7 @@ function ensurePromptPopover() {
   });
 
   document.documentElement.appendChild(popover);
+  isolatePickerSurfaceEvents(popover);
   state.promptPopover = popover;
   state.promptTextarea = popover.querySelector(".chat-context-picker-prompt-input");
   state.promptChips = popover.querySelector(".chat-context-picker-prompt-chips");
@@ -1626,6 +1650,7 @@ function ensureAdjustPopover() {
   });
 
   document.documentElement.appendChild(popover);
+  isolatePickerSurfaceEvents(popover);
   enableSingleClickSelectAll(popover);
   bindAdjustHighlightSuppression(popover);
   state.adjustPopover = popover;
@@ -1807,6 +1832,7 @@ function ensureSizeMenu() {
   });
 
   document.documentElement.appendChild(menu);
+  isolatePickerSurfaceEvents(menu);
   bindAdjustHighlightSuppression(menu);
   state.sizeMenu = menu;
   state.sizeMenuControls = {
@@ -1852,6 +1878,7 @@ function ensureGapMenu() {
   });
 
   document.documentElement.appendChild(menu);
+  isolatePickerSurfaceEvents(menu);
   bindAdjustHighlightSuppression(menu);
   state.gapMenu = menu;
   state.gapMenuControls = {
@@ -2172,6 +2199,7 @@ function ensureFillPopover() {
   });
 
   document.documentElement.appendChild(popover);
+  isolatePickerSurfaceEvents(popover);
   enableSingleClickSelectAll(popover);
   bindAdjustHighlightSuppression(popover);
   state.fillPopover = popover;
@@ -2362,6 +2390,7 @@ function ensureShadowPopover() {
   });
 
   document.documentElement.appendChild(popover);
+  isolatePickerSurfaceEvents(popover);
   enableSingleClickSelectAll(popover);
   bindAdjustHighlightSuppression(popover);
   state.shadowPopover = popover;

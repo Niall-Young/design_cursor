@@ -15,6 +15,88 @@ function findSelectedTarget(target) {
   return state.selectedTargets.find((item) => isSameTarget(item, target)) || null;
 }
 
+function findDetachedPersistedMatch(candidateTarget) {
+  const isConnected =
+    typeof isTargetElementConnected === "function"
+      ? isTargetElementConnected(candidateTarget)
+      : Boolean(candidateTarget?.element?.isConnected || candidateTarget?.node?.isConnected);
+  if (!candidateTarget || !isConnected) {
+    return null;
+  }
+
+  const candidateElement = getTargetElement(candidateTarget);
+  if (!(candidateElement instanceof Element)) {
+    return null;
+  }
+
+  const candidateSelector = cssPath(candidateElement);
+  const candidateLabel = getTargetLabel(candidateTarget);
+  const candidateRole = candidateElement.getAttribute?.("role") || "";
+  const candidateText = truncate(
+    candidateTarget.kind === "text"
+      ? candidateTarget.node?.textContent || ""
+      : candidateElement.innerText || candidateElement.textContent || "",
+    300
+  );
+
+  return (
+    state.selectedTargets.find((item) => {
+      const itemConnected =
+        typeof isTargetElementConnected === "function"
+          ? isTargetElementConnected(item)
+          : Boolean(item?.element?.isConnected || item?.node?.isConnected);
+      if (!item || item.kind !== candidateTarget.kind || itemConnected) {
+        return false;
+      }
+      const snapshot = item.persistedSnapshot;
+      if (!snapshot) {
+        return false;
+      }
+      if (snapshot.selector !== candidateSelector || snapshot.label !== candidateLabel) {
+        return false;
+      }
+      if ((snapshot.role || "") !== candidateRole) {
+        return false;
+      }
+      return (snapshot.text || "") === candidateText;
+    }) || null
+  );
+}
+
+function rebindPersistedTarget(existingTarget, liveTarget) {
+  if (!existingTarget || !liveTarget || existingTarget.kind !== liveTarget.kind) {
+    return existingTarget;
+  }
+
+  const previousElement = getTargetElement(existingTarget);
+  const nextElement = getTargetElement(liveTarget);
+  if (existingTarget.kind === "text") {
+    existingTarget.node = liveTarget.node;
+    existingTarget.parentElement = liveTarget.parentElement;
+  } else {
+    existingTarget.element = liveTarget.element;
+  }
+
+  if (
+    previousElement instanceof Element &&
+    nextElement instanceof Element &&
+    previousElement !== nextElement &&
+    typeof ADJUSTABLE_STYLE_PROPS !== "undefined" &&
+    Array.isArray(ADJUSTABLE_STYLE_PROPS)
+  ) {
+    ADJUSTABLE_STYLE_PROPS.forEach((prop) => {
+      if (previousElement.style?.[prop]) {
+        nextElement.style[prop] = previousElement.style[prop];
+      }
+    });
+  }
+
+  if (typeof captureTargetSnapshot === "function") {
+    captureTargetSnapshot(existingTarget);
+  }
+  return existingTarget;
+}
+
 function syncAssociationModeControl() {
   const toggle =
     state.associationModeToggle ||
@@ -781,7 +863,23 @@ function hasMeaningfulText(textNode) {
 }
 
 function isLiveTarget(target) {
+  if (!target) {
+    return false;
+  }
+
+  const persistDetached =
+    typeof shouldPersistDetachedTarget === "function"
+      ? shouldPersistDetachedTarget(target)
+      : Boolean(
+          target.preserveDetached ||
+            (target.adjustPreserveSelection && (target.adjustPromptText || target.promptText || target.layoutPromptText))
+        );
+
   if (target.kind === "text") {
+    if (persistDetached) {
+      return true;
+    }
+
     return Boolean(
       target.node?.isConnected &&
         target.parentElement?.isConnected &&
@@ -797,7 +895,7 @@ function isLiveTarget(target) {
     return true;
   }
 
-  if (target.adjustPreserveSelection && (target.adjustPromptText || target.promptText || target.layoutPromptText)) {
+  if (persistDetached) {
     return true;
   }
 
@@ -1621,6 +1719,11 @@ function setSelectionMode(mode, shouldNotify = true) {
     closeAdjustPopover();
   }
   state.selectionMode = mode;
+  if (mode !== "browse") {
+    state.lastEditMode = mode;
+  } else if (state.popupFreezeActive && typeof setPopupFreezeActive === "function") {
+    setPopupFreezeActive(false, { shouldNotify: false });
+  }
   cleanupDragSessionArtifacts(state.dragSession);
   state.dragSession = null;
 
@@ -2367,8 +2470,14 @@ function openPromptPopover(target, anchorRect = null) {
     discardPromptChanges();
   }
   const persistedTarget = findSelectedTarget(target) || target;
+  if (typeof captureTargetSnapshot === "function") {
+    captureTargetSnapshot(persistedTarget);
+  }
   beginHoverLockForPromptTarget(persistedTarget);
   state.promptTarget = persistedTarget;
+  if (typeof beginPopupEditGuard === "function") {
+    beginPopupEditGuard(persistedTarget);
+  }
   state.promptDraftValue = persistedTarget.promptText || "";
   state.promptSavedSelectionMode = state.selectionMode;
   renderPromptSuggestions(persistedTarget);
@@ -2400,6 +2509,9 @@ function closePromptPopover() {
   }
 
   state.promptPopover.dataset.open = "false";
+  if (typeof endPopupEditGuard === "function") {
+    endPopupEditGuard();
+  }
   endHoverLock();
   state.promptTarget = null;
   state.promptDraftValue = "";
@@ -2421,6 +2533,10 @@ function savePromptChanges() {
   const previous = snapshotSelection();
   persistedTarget.promptText = state.promptTextarea.value.trim();
   persistedTarget.adjustPreserveSelection = true;
+  persistedTarget.preserveDetached = true;
+  if (typeof captureTargetSnapshot === "function") {
+    captureTargetSnapshot(persistedTarget);
+  }
   const rect = mergeRects(getTargetClientRects(persistedTarget));
   if (rect) {
     persistedTarget.adjustPreserveRect = rect;
