@@ -422,6 +422,8 @@ function buildClipboardPayloadForTargets(targets) {
           ]
         : []),
       `- 当前阴影：${item.style.boxShadow && item.style.boxShadow !== "none" ? item.style.boxShadow : "无"}`,
+      ...(item.style.filter ? [`- 当前滤镜：${item.style.filter}`] : []),
+      ...(item.style.backdropFilter ? [`- 当前背景滤镜：${item.style.backdropFilter}`] : []),
       "- HTML 片段：",
       "```html",
       item.html,
@@ -465,12 +467,63 @@ async function writeTextToClipboard(text) {
   }
 }
 
+function isLayoutDeepSelectEvent(event) {
+  return Boolean(event?.metaKey || event?.ctrlKey);
+}
+
+function refreshLayoutHoverFromLastPointer(deepSelect) {
+  const nextPressed = Boolean(deepSelect);
+  if (state.layoutDeepSelectKeyPressed === nextPressed) {
+    return;
+  }
+
+  state.layoutDeepSelectKeyPressed = nextPressed;
+  if (
+    !state.active ||
+    state.selectionMode !== "layout" ||
+    state.dragSession ||
+    isPromptOpen() ||
+    isAdjustOpen() ||
+    !Number.isFinite(state.lastPointerClientX) ||
+    !Number.isFinite(state.lastPointerClientY)
+  ) {
+    return;
+  }
+
+  const element = document.elementFromPoint(state.lastPointerClientX, state.lastPointerClientY);
+  if (!(element instanceof Element) || isToolbarElement(element)) {
+    clearHover();
+    return;
+  }
+
+  const layoutSelectedTarget = findSelectedLayoutTargetForNode(element, {
+    deepSelect: nextPressed
+  });
+  const target =
+    layoutSelectedTarget ||
+    normalizeSelectableTarget(element, state.lastPointerClientX, state.lastPointerClientY);
+  if (!target) {
+    clearHover();
+    return;
+  }
+
+  setHover(target);
+  if (hasSelectedTarget(target)) {
+    setLayoutInsertHint(
+      getLayoutInsertHintForPointer(target, state.lastPointerClientX, state.lastPointerClientY)
+    );
+  } else {
+    setLayoutInsertHint(null);
+  }
+}
+
 function handlePointerMove(event) {
   if (!state.active) {
     return;
   }
 
   updateLastPointerPosition(event.clientX, event.clientY);
+  state.layoutDeepSelectKeyPressed = isLayoutDeepSelectEvent(event);
 
   updateHoveredNumberInput(event.target, event.altKey);
 
@@ -515,7 +568,11 @@ function handlePointerMove(event) {
   }
 
   const layoutSelectedTarget =
-    state.selectionMode === "layout" ? findSelectedLayoutTargetForNode(event.target) : null;
+    state.selectionMode === "layout"
+      ? findSelectedLayoutTargetForNode(event.target, {
+          deepSelect: state.layoutDeepSelectKeyPressed
+        })
+      : null;
   const target = layoutSelectedTarget || normalizeSelectableTarget(event.target, event.clientX, event.clientY);
   if (!target) {
     clearHover();
@@ -537,6 +594,7 @@ function handlePointerDown(event) {
   }
 
   updateLastPointerPosition(event.clientX, event.clientY);
+  state.layoutDeepSelectKeyPressed = isLayoutDeepSelectEvent(event);
 
   const modeButton = event.target instanceof Element ? event.target.closest('#chat-context-picker-toolbar [data-action="set-mode"]') : null;
 
@@ -613,7 +671,9 @@ function handlePointerDown(event) {
   }
 
   if (state.selectionMode === "layout") {
-    const selectedContainingTarget = findSelectedLayoutTargetForNode(event.target);
+    const selectedContainingTarget = findSelectedLayoutTargetForNode(event.target, {
+      deepSelect: state.layoutDeepSelectKeyPressed
+    });
     if (selectedContainingTarget) {
       const index = state.selectedTargets.findIndex((item) => isSameTarget(item, selectedContainingTarget));
       if (index >= 0) {
@@ -857,6 +917,7 @@ function deactivatePicker() {
   state.hierarchyChildMemory = new WeakMap();
   state.lastPointerClientX = null;
   state.lastPointerClientY = null;
+  state.layoutDeepSelectKeyPressed = false;
   setSelectedHighlightsVisible(false);
   setListOpen(false);
   closePromptPopover();
@@ -911,6 +972,9 @@ function handleKeyDown(event) {
   }
 
   updateHoveredNumberInputFromPointerState(event.altKey || event.key === "Alt");
+  refreshLayoutHoverFromLastPointer(
+    event.metaKey || event.ctrlKey || event.key === "Meta" || event.key === "Control"
+  );
 
   if (event.key === "Escape") {
     event.preventDefault();
@@ -991,10 +1055,18 @@ function handleKeyUp(event) {
 
   state.altKeyPressed = event.altKey && event.key !== "Alt";
   syncNumberInputReadyCursor();
+  const deepSelectStillPressed =
+    event.key === "Meta"
+      ? Boolean(event.ctrlKey)
+      : event.key === "Control"
+        ? Boolean(event.metaKey)
+        : Boolean(event.metaKey || event.ctrlKey);
+  refreshLayoutHoverFromLastPointer(deepSelectStillPressed);
 }
 
 function handleWindowBlur() {
   clearNumberInputHoverState();
+  refreshLayoutHoverFromLastPointer(false);
 }
 
 chrome.runtime.onMessage.addListener((message) => {

@@ -672,8 +672,8 @@ function ensureAdjustPopover() {
     <div class="chat-context-picker-adjust-divider"></div>
     <div class="chat-context-picker-adjust-section">
       <div class="chat-context-picker-adjust-section-header">
-        <div class="chat-context-picker-adjust-section-title">阴影</div>
-        <button class="chat-context-picker-adjust-section-action" type="button" data-action="add-shadow" aria-label="添加阴影" title="添加阴影">
+        <div class="chat-context-picker-adjust-section-title">效果</div>
+        <button class="chat-context-picker-adjust-section-action" type="button" data-action="add-shadow" aria-label="添加效果" title="添加效果">
           <span class="chat-context-picker-adjust-section-action-icon">${icon("plus")}</span>
         </button>
       </div>
@@ -2130,7 +2130,7 @@ function ensureShadowPopover() {
   popover.dataset.chatContextPickerUi = "true";
   popover.innerHTML = `
     <div class="chat-context-picker-shadow-header">
-      <div class="chat-context-picker-shadow-title">阴影属性</div>
+      <div class="chat-context-picker-shadow-title">效果属性</div>
       <button class="chat-context-picker-shadow-close" type="button" data-action="close-shadow-popover" aria-label="关闭" title="关闭">
         <span class="chat-context-picker-shadow-close-icon">${icon("close")}</span>
       </button>
@@ -2138,8 +2138,10 @@ function ensureShadowPopover() {
     <div class="chat-context-picker-shadow-segmented">
       <button class="chat-context-picker-shadow-segment" type="button" data-shadow-popover-type="outer">外阴影</button>
       <button class="chat-context-picker-shadow-segment" type="button" data-shadow-popover-type="inner">内阴影</button>
+      <button class="chat-context-picker-shadow-segment" type="button" data-shadow-popover-type="blur">模糊</button>
+      <button class="chat-context-picker-shadow-segment" type="button" data-shadow-popover-type="backdrop-blur">背景模糊</button>
     </div>
-    <div class="chat-context-picker-shadow-grid">
+    <div class="chat-context-picker-shadow-grid" data-shadow-section="offset">
       <label class="chat-context-picker-shadow-input-row">
         <span class="chat-context-picker-shadow-input-prefix">X</span>
         <span class="chat-context-picker-shadow-input-divider" aria-hidden="true"></span>
@@ -2151,12 +2153,12 @@ function ensureShadowPopover() {
         <input class="chat-context-picker-shadow-input" type="text" inputmode="decimal" step="1" data-chat-context-picker-numeric="true" data-shadow-input="y" />
       </label>
     </div>
-    <label class="chat-context-picker-shadow-input-row">
+    <label class="chat-context-picker-shadow-input-row" data-shadow-section="blur">
       <span class="chat-context-picker-shadow-input-icon" aria-hidden="true">${icon("shadowBlur")}</span>
       <span class="chat-context-picker-shadow-input-divider" aria-hidden="true"></span>
-      <input class="chat-context-picker-shadow-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-shadow-input="blur" />
+      <input class="chat-context-picker-shadow-input" type="text" inputmode="decimal" min="0" step="1" data-chat-context-picker-numeric="true" data-shadow-input="blur" aria-label="模糊半径" title="模糊半径 (px)" />
     </label>
-    <div class="chat-context-picker-shadow-color-row">
+    <div class="chat-context-picker-shadow-color-row" data-shadow-section="color">
       <button class="chat-context-picker-shadow-swatch-button" type="button" data-action="open-shadow-color-picker" aria-label="选择阴影颜色" title="选择阴影颜色">
         <span class="chat-context-picker-shadow-swatch"></span>
         <input class="chat-context-picker-shadow-native-color" type="color" data-shadow-input="color" />
@@ -2256,6 +2258,8 @@ function ensureShadowPopover() {
   bindAdjustHighlightSuppression(popover);
   state.shadowPopover = popover;
   state.shadowControls = {
+    offsetSection: popover.querySelector('[data-shadow-section="offset"]'),
+    colorSection: popover.querySelector('[data-shadow-section="color"]'),
     colorInput: popover.querySelector('[data-shadow-input="color"]'),
     colorText: popover.querySelector('[data-shadow-text="color"]'),
     alpha: popover.querySelector('[data-shadow-input="alpha"]'),

@@ -966,6 +966,13 @@ function targetToContext(target, index) {
       backgroundSize: styles.backgroundSize || "",
       backgroundPosition: styles.backgroundPosition || "",
       boxShadow: styles.boxShadow,
+      filter: styles.filter && styles.filter !== "none" ? styles.filter : "",
+      backdropFilter:
+        styles.backdropFilter && styles.backdropFilter !== "none"
+          ? styles.backdropFilter
+          : styles.webkitBackdropFilter && styles.webkitBackdropFilter !== "none"
+            ? styles.webkitBackdropFilter
+            : "",
       fontSize: styles.fontSize,
       fontWeight: styles.fontWeight,
       borderRadius: styles.borderRadius,
@@ -1328,6 +1335,9 @@ function restoreHistoryEntry(entry) {
           if (typeof syncTargetOutlineStateFromElement === "function") {
             syncTargetOutlineStateFromElement(restoredTarget);
           }
+          if (typeof syncTargetEffectStateFromElement === "function") {
+            syncTargetEffectStateFromElement(restoredTarget);
+          }
           refreshAdjustPromptText(restoredTarget);
         }
       });
@@ -1345,6 +1355,9 @@ function restoreHistoryEntry(entry) {
     if (restoredTarget) {
       if (typeof syncTargetOutlineStateFromElement === "function") {
         syncTargetOutlineStateFromElement(restoredTarget);
+      }
+      if (typeof syncTargetEffectStateFromElement === "function") {
+        syncTargetEffectStateFromElement(restoredTarget);
       }
       refreshAdjustPromptText(restoredTarget);
     }

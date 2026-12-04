@@ -61,6 +61,8 @@ const ADJUSTABLE_STYLE_PROPS = [
   "opacity",
   "boxShadow",
   "filter",
+  "backdropFilter",
+  "webkitBackdropFilter",
   "fill",
   "stroke"
 ];
@@ -88,6 +90,8 @@ const ADJUSTABLE_SVG_STYLE_PROPS = [
   "strokeLinecap",
   "strokeLinejoin",
   "filter",
+  "backdropFilter",
+  "webkitBackdropFilter",
   "opacity"
 ];
 
@@ -165,6 +169,33 @@ function getAdjustTargetElement(target) {
 const DEFAULT_SHADOW_X = 0;
 const DEFAULT_SHADOW_Y = 4;
 const DEFAULT_SHADOW_BLUR = 4;
+const DEFAULT_EFFECT_BLUR = 4;
+const EFFECT_TYPES = new Set(["outer", "inner", "blur", "backdrop-blur"]);
+
+function normalizeEffectType(type, fallback = "outer") {
+  if (EFFECT_TYPES.has(type)) {
+    return type;
+  }
+  return EFFECT_TYPES.has(fallback) ? fallback : "outer";
+}
+
+function isBlurEffectType(type) {
+  return type === "blur" || type === "backdrop-blur";
+}
+
+function getEffectTypeLabel(type) {
+  const normalized = normalizeEffectType(type, "outer");
+  if (normalized === "inner") {
+    return "内阴影";
+  }
+  if (normalized === "blur") {
+    return "模糊";
+  }
+  if (normalized === "backdrop-blur") {
+    return "背景模糊";
+  }
+  return "外阴影";
+}
 
 const SHADOW_PRESETS = {
   none: "",
@@ -1544,33 +1575,170 @@ function splitShadowLayerStrings(boxShadow) {
     .filter(Boolean);
 }
 
-function applyComputedShadowStateToTarget(target, stylesBoxShadow) {
+function splitCssFilterFunctions(filterValue) {
+  const raw = String(filterValue || "").trim();
+  if (!raw || raw.toLowerCase() === "none") {
+    return [];
+  }
+
+  const tokens = [];
+  let current = "";
+  let depth = 0;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+      if (depth === 0 && current.trim()) {
+        tokens.push(current.trim());
+        current = "";
+      }
+      continue;
+    }
+    if (/\s/.test(ch) && depth === 0) {
+      if (current.trim()) {
+        tokens.push(current.trim());
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+
+  if (current.trim()) {
+    tokens.push(current.trim());
+  }
+  return tokens;
+}
+
+function parseBlurValuesFromFilter(filterValue) {
+  return splitCssFilterFunctions(filterValue)
+    .map((token) => {
+      const match = token.match(/^blur\(\s*([^)]+)\s*\)$/i);
+      if (!match) {
+        return null;
+      }
+      const parsed = Number.parseFloat(match[1]);
+      return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+    })
+    .filter((value) => value !== null);
+}
+
+function stripEffectFunctionsFromFilter(filterValue, { stripDropShadow = false } = {}) {
+  const remaining = splitCssFilterFunctions(filterValue).filter((token) => {
+    if (/^blur\(/i.test(token)) {
+      return false;
+    }
+    if (stripDropShadow && /^drop-shadow\(/i.test(token)) {
+      return false;
+    }
+    return true;
+  });
+  return remaining.join(" ");
+}
+
+function applyComputedShadowStateToTarget(target, stylesOrBoxShadow) {
   const persistedTarget = findSelectedTarget(target) || target;
   if (!persistedTarget) {
     return null;
   }
 
+  const isStyleObject = Boolean(stylesOrBoxShadow && typeof stylesOrBoxShadow === "object");
+  const stylesBoxShadow = isStyleObject ? stylesOrBoxShadow.boxShadow : stylesOrBoxShadow;
+  const stylesFilter = isStyleObject ? stylesOrBoxShadow.filter || "" : "";
+  const stylesBackdropFilter = isStyleObject
+    ? stylesOrBoxShadow.backdropFilter || stylesOrBoxShadow.webkitBackdropFilter || ""
+    : "";
+
   const shadowLayerStrings = splitShadowLayerStrings(stylesBoxShadow).filter((layer) => isVisibleShadowLayer(layer));
   const outerLayer = shadowLayerStrings.find((layer) => !/inset/i.test(layer));
   const innerLayer = shadowLayerStrings.find((layer) => /inset/i.test(layer));
+  const blurValues = parseBlurValuesFromFilter(stylesFilter);
+  const backdropBlurValues = parseBlurValuesFromFilter(stylesBackdropFilter);
+
   persistedTarget.adjustShadowOuterConfig = parseShadowConfigFromLayer(outerLayer, "outer");
   persistedTarget.adjustShadowInnerConfig = parseShadowConfigFromLayer(innerLayer, "inner");
-  persistedTarget.adjustAddedOuterShadowLayers = shadowLayerStrings.map((layer) =>
+  persistedTarget.adjustBaseNonEffectFilter = stripEffectFunctionsFromFilter(stylesFilter, {
+    stripDropShadow: isSvgResourceTarget(persistedTarget)
+  });
+  persistedTarget.adjustBaseNonEffectBackdropFilter = stripEffectFunctionsFromFilter(stylesBackdropFilter);
+  persistedTarget.adjustHadComputedFilterBlur = blurValues.length > 0;
+  persistedTarget.adjustHadComputedBackdropBlur = backdropBlurValues.length > 0;
+
+  const parsedShadowLayers = shadowLayerStrings.map((layer) => {
+    const effectType = /inset/i.test(layer) ? "inner" : "outer";
+    return normalizeShadowLayerEntry(
+      {
+        type: effectType,
+        visible: true,
+        config: parseShadowConfigFromLayer(layer, effectType)
+      },
+      effectType
+    );
+  });
+  const parsedBlurLayers = blurValues.map((blurValue) =>
     normalizeShadowLayerEntry(
       {
-        type: /inset/i.test(layer) ? "inner" : "outer",
+        type: "blur",
         visible: true,
-        config: parseShadowConfigFromLayer(layer, /inset/i.test(layer) ? "inner" : "outer")
+        config: {
+          ...getDefaultShadowConfig("blur"),
+          blur: blurValue
+        }
       },
-      /inset/i.test(layer) ? "inner" : "outer"
+      "blur"
     )
   );
+  const parsedBackdropBlurLayers = backdropBlurValues.map((blurValue) =>
+    normalizeShadowLayerEntry(
+      {
+        type: "backdrop-blur",
+        visible: true,
+        config: {
+          ...getDefaultShadowConfig("backdrop-blur"),
+          blur: blurValue
+        }
+      },
+      "backdrop-blur"
+    )
+  );
+
+  persistedTarget.adjustAddedOuterShadowLayers = [
+    ...parsedShadowLayers,
+    ...parsedBlurLayers,
+    ...parsedBackdropBlurLayers
+  ];
   persistedTarget.adjustShadowOuterEnabled = false;
   persistedTarget.adjustShadowOuterVisible = false;
   persistedTarget.adjustShadowInnerEnabled = false;
   persistedTarget.adjustShadowInnerVisible = false;
   persistedTarget.adjustShadowActiveLayer = persistedTarget.adjustAddedOuterShadowLayers[0]?.type || "outer";
   return persistedTarget;
+}
+
+function syncTargetEffectStateFromElement(target) {
+  const persistedTarget = findSelectedTarget(target) || target;
+  if (!persistedTarget) {
+    return;
+  }
+  const element = getAdjustTargetElement(persistedTarget);
+  if (!(element instanceof Element)) {
+    return;
+  }
+  if (Array.isArray(element.__chatContextPickerEffectState)) {
+    persistedTarget.adjustAddedOuterShadowLayers = element.__chatContextPickerEffectState.map((layer) =>
+      cloneShadowLayer(layer)
+    );
+    persistedTarget.adjustShadowActiveLayer = persistedTarget.adjustAddedOuterShadowLayers[0]?.type || "outer";
+    return;
+  }
+  applyComputedShadowStateToTarget(persistedTarget, window.getComputedStyle(element));
 }
 
 function clearPendingAdjustShadowHydration() {
@@ -1601,7 +1769,7 @@ function scheduleAdjustShadowHydration(target) {
       return;
     }
 
-    applyComputedShadowStateToTarget(persistedTarget, window.getComputedStyle(element).boxShadow);
+    applyComputedShadowStateToTarget(persistedTarget, window.getComputedStyle(element));
     setAdjustPromptBaselines(persistedTarget);
     syncAdjustPopoverFromTarget(persistedTarget);
     renderSelectionAndHighlights();
@@ -1609,24 +1777,26 @@ function scheduleAdjustShadowHydration(target) {
 }
 
 function getDefaultShadowConfig(shadowType = "outer") {
+  const normalizedType = normalizeEffectType(shadowType, "outer");
   return {
-    type: shadowType,
+    type: normalizedType,
     x: DEFAULT_SHADOW_X,
     y: DEFAULT_SHADOW_Y,
-    blur: DEFAULT_SHADOW_BLUR,
+    blur: isBlurEffectType(normalizedType) ? DEFAULT_EFFECT_BLUR : DEFAULT_SHADOW_BLUR,
     colorHex: DEFAULT_FILL_HEX,
     alpha: DEFAULT_SHADOW_ALPHA
   };
 }
 
 function normalizeShadowLayerEntry(layer, fallbackType = "outer") {
-  const shadowType = layer?.type === "inner" || layer?.config?.type === "inner" ? "inner" : fallbackType;
+  const shadowType = normalizeEffectType(layer?.type || layer?.config?.type, fallbackType);
   return {
     id: layer?.id || createAdjustLayerId("shadow"),
     type: shadowType,
     visible: layer?.visible !== false,
     config: {
-      ...(layer?.config || getDefaultShadowConfig(shadowType)),
+      ...getDefaultShadowConfig(shadowType),
+      ...(layer?.config || {}),
       type: shadowType
     }
   };
@@ -1791,8 +1961,8 @@ function getShadowBaseRowMarkup(shadowType, isActive = false, isVisible = true) 
 
 function getShadowOverlayRowMarkup(layer, index, isActive = false) {
   const visible = layer?.visible !== false;
-  const shadowType = layer?.type === "inner" || layer?.config?.type === "inner" ? "inner" : "outer";
-  const label = shadowType === "inner" ? "内阴影" : "外阴影";
+  const shadowType = normalizeEffectType(layer?.type || layer?.config?.type, "outer");
+  const label = getEffectTypeLabel(shadowType);
   return `
     <div class="chat-context-picker-adjust-style-row" data-action="open-shadow-overlay" data-shadow-type="${shadowType}" data-adjust-row="shadow-overlay" data-adjust-selection-kind="shadow" data-adjust-selection-key="shadow:overlay:${index}" data-overlay-index="${index}" data-state="${isActive ? "active" : "default"}" data-visible="${visible ? "true" : "false"}" role="button" tabindex="0">
       <button class="chat-context-picker-adjust-shadow-preview-button" type="button" data-action="open-shadow-overlay" data-shadow-type="${shadowType}" data-overlay-index="${index}" aria-label="打开${label}属性" title="打开${label}属性">
@@ -2059,19 +2229,21 @@ function createFillLayerFromClipboardEntry(entry) {
 }
 
 function cloneShadowConfig(config, shadowType = "outer") {
-  const normalized = config || getDefaultShadowConfig(shadowType);
+  const normalizedType = normalizeEffectType(shadowType || config?.type, "outer");
+  const defaults = getDefaultShadowConfig(normalizedType);
+  const normalized = config || defaults;
   return {
-    type: shadowType,
-    x: Number.isFinite(Number(normalized.x)) ? Number(normalized.x) : 0,
-    y: Number.isFinite(Number(normalized.y)) ? Number(normalized.y) : 4,
-    blur: Number.isFinite(Number(normalized.blur)) ? Number(normalized.blur) : 16,
-    spread: Number.isFinite(Number(normalized.spread)) ? Number(normalized.spread) : 0,
-    color: normalized.color || DEFAULT_FILL_CSS
+    type: normalizedType,
+    x: Number.isFinite(Number(normalized.x)) ? Number(normalized.x) : defaults.x,
+    y: Number.isFinite(Number(normalized.y)) ? Number(normalized.y) : defaults.y,
+    blur: Number.isFinite(Number(normalized.blur)) ? Number(normalized.blur) : defaults.blur,
+    colorHex: normalizeHexColor(normalized.colorHex) || defaults.colorHex,
+    alpha: clampAlpha(normalized.alpha, defaults.alpha)
   };
 }
 
 function cloneShadowLayer(layer, { preserveId = true } = {}) {
-  const shadowType = layer?.type === "inner" || layer?.config?.type === "inner" ? "inner" : "outer";
+  const shadowType = normalizeEffectType(layer?.type || layer?.config?.type, "outer");
   return normalizeShadowLayerEntry(
     {
       id: preserveId ? layer?.id : null,
@@ -2144,12 +2316,12 @@ function buildAdjustLayerClipboardData() {
 function copyAdjustLayerSelection() {
   const clipboardData = buildAdjustLayerClipboardData();
   if (!clipboardData) {
-    showToast("请先选中颜色层或阴影层");
+    showToast("请先选中颜色层或效果层");
     return false;
   }
 
   state.adjustLayerClipboard = clipboardData;
-  const label = clipboardData.kind === "fill" ? "颜色层" : "阴影层";
+  const label = clipboardData.kind === "fill" ? "颜色层" : "效果层";
   showToast(`已复制${clipboardData.entries.length}个${label}`);
   return true;
 }
@@ -2252,7 +2424,7 @@ function pasteAdjustLayerSelection() {
       layers.map((_, index) => `shadow:overlay:${index}`),
       layers.length ? `shadow:overlay:${layers.length - 1}` : null
     );
-    showToast(`已粘贴${layers.length}个阴影层`);
+    showToast(`已粘贴${layers.length}个效果层`);
     return true;
   }
 
@@ -2337,6 +2509,10 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
           : []
       }
     : null;
+  const storedEffect = element?.__chatContextPickerEffectState;
+  const effectMeta = Array.isArray(storedEffect)
+    ? storedEffect.map((layer) => cloneShadowLayer(layer))
+    : null;
   const children = element instanceof Element
     ? [...element.children].map((child) => ({
         element: child,
@@ -2363,7 +2539,7 @@ function captureAdjustableStyleSnapshot(element, textNode = null) {
       }
     : null;
 
-  return { self, outlineAttrs, outlineVars, outlineMeta, children, svgPaint, fillMedia, text };
+  return { self, outlineAttrs, outlineVars, outlineMeta, effectMeta, children, svgPaint, fillMedia, text };
 }
 
 function applyAdjustableStyleSnapshot(element, snapshot) {
@@ -2405,6 +2581,12 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
     };
   } else {
     delete element.__chatContextPickerOutlineState;
+  }
+
+  if (Array.isArray(snapshot.effectMeta)) {
+    element.__chatContextPickerEffectState = snapshot.effectMeta.map((layer) => cloneShadowLayer(layer));
+  } else {
+    delete element.__chatContextPickerEffectState;
   }
 
   if (Array.isArray(snapshot.children)) {
@@ -2479,6 +2661,29 @@ function areStyleSnapshotsEqual(a, b) {
   }
   if (!aStrokes.every((layer, idx) => isSameOutlineState(layer, bStrokes[idx]))) {
     return false;
+  }
+
+  const aEffectMeta = Array.isArray(a?.effectMeta) ? a.effectMeta : null;
+  const bEffectMeta = Array.isArray(b?.effectMeta) ? b.effectMeta : null;
+  if (Boolean(aEffectMeta) !== Boolean(bEffectMeta)) {
+    return false;
+  }
+  if (aEffectMeta && bEffectMeta) {
+    if (aEffectMeta.length !== bEffectMeta.length) {
+      return false;
+    }
+    const effectsEqual = aEffectMeta.every((layer, idx) => {
+      const other = bEffectMeta[idx];
+      return (
+        other &&
+        (layer.visible !== false) === (other.visible !== false) &&
+        normalizeEffectType(layer.type, "outer") === normalizeEffectType(other.type, "outer") &&
+        isSameShadowConfig(layer.config, other.config)
+      );
+    });
+    if (!effectsEqual) {
+      return false;
+    }
   }
 
   if (!areSvgStyleSnapshotsEqual(a?.svgPaint, b?.svgPaint)) {
@@ -3097,7 +3302,7 @@ function hydrateAdjustLayerState(target, values = null) {
   persistedTarget.adjustFillOverlayLayers = [];
   persistedTarget.adjustBorderState = readComputedBorderState(element);
   persistedTarget.adjustStrokeLayers = readComputedStrokeLayers(element);
-  applyComputedShadowStateToTarget(persistedTarget, styles.boxShadow);
+  applyComputedShadowStateToTarget(persistedTarget, styles);
 
   return persistedTarget;
 }
@@ -3172,7 +3377,7 @@ function ensureAdjustLayerState(target, values = null) {
     persistedTarget.adjustAddedOuterShadowLayers = [];
   }
   persistedTarget.adjustAddedOuterShadowLayers = (persistedTarget.adjustAddedOuterShadowLayers || []).map((layer) =>
-    normalizeShadowLayerEntry(layer, layer?.type === "inner" ? "inner" : "outer")
+    normalizeShadowLayerEntry(layer, normalizeEffectType(layer?.type || layer?.config?.type, "outer"))
   );
   if (!persistedTarget.adjustAddedOuterShadowLayers.length) {
     if (persistedTarget.adjustShadowOuterEnabled) {
@@ -4477,24 +4682,72 @@ function applyShadowLayerState(target) {
     return;
   }
 
-  const layers = [];
-  const addedOuterLayers = (persistedTarget.adjustAddedOuterShadowLayers || [])
-    .filter((layer) => layer?.visible !== false)
-    .map((layer) => {
-      const shadowType = layer?.type === "inner" || layer?.config?.type === "inner" ? "inner" : "outer";
-      const config = {
-        ...(layer?.config || getDefaultShadowConfig(shadowType)),
-        type: shadowType
-      };
-      return isSvgResourceTarget(persistedTarget) ? formatShadowConfigToDropShadow(config) : formatShadowConfigToLayer(config);
+  const allLayers = persistedTarget.adjustAddedOuterShadowLayers || [];
+  const visibleLayers = allLayers.filter((layer) => layer?.visible !== false);
+  const shadowLayers = [];
+  const blurTokens = [];
+  const backdropBlurTokens = [];
+
+  visibleLayers.forEach((layer) => {
+    const effectType = normalizeEffectType(layer?.type || layer?.config?.type, "outer");
+    const config = {
+      ...getDefaultShadowConfig(effectType),
+      ...(layer?.config || {}),
+      type: effectType
+    };
+    if (effectType === "blur") {
+      blurTokens.push(`blur(${Math.max(0, Math.round(Number(config.blur) || 0))}px)`);
+      return;
+    }
+    if (effectType === "backdrop-blur") {
+      backdropBlurTokens.push(`blur(${Math.max(0, Math.round(Number(config.blur) || 0))}px)`);
+      return;
+    }
+    shadowLayers.push(
+      isSvgResourceTarget(persistedTarget)
+        ? formatShadowConfigToDropShadow(config)
+        : formatShadowConfigToLayer(config)
+    );
   });
-  layers.push(...addedOuterLayers);
+
+  const baseNonEffectFilter = persistedTarget.adjustBaseNonEffectFilter || "";
+  const baseNonEffectBackdropFilter = persistedTarget.adjustBaseNonEffectBackdropFilter || "";
+
   if (isSvgResourceTarget(persistedTarget)) {
     element.style.boxShadow = "none";
-    element.style.filter = layers.length ? layers.join(" ") : "";
+    const filterParts = [baseNonEffectFilter, ...shadowLayers, ...blurTokens].filter(Boolean);
+    if (filterParts.length) {
+      element.style.filter = filterParts.join(" ");
+    } else if (persistedTarget.adjustHadComputedFilterBlur) {
+      element.style.filter = "none";
+    } else {
+      element.style.filter = "";
+    }
   } else {
-    element.style.boxShadow = layers.length ? layers.join(", ") : "none";
+    element.style.boxShadow = shadowLayers.length ? shadowLayers.join(", ") : "none";
+    if (blurTokens.length) {
+      element.style.filter = [baseNonEffectFilter, ...blurTokens].filter(Boolean).join(" ");
+    } else if (persistedTarget.adjustHadComputedFilterBlur || element.style.filter) {
+      element.style.filter = baseNonEffectFilter || (persistedTarget.adjustHadComputedFilterBlur ? "none" : "");
+    }
   }
+
+  if (backdropBlurTokens.length) {
+    const backdropValue = [baseNonEffectBackdropFilter, ...backdropBlurTokens].filter(Boolean).join(" ");
+    element.style.backdropFilter = backdropValue;
+    element.style.webkitBackdropFilter = backdropValue;
+  } else if (
+    persistedTarget.adjustHadComputedBackdropBlur ||
+    element.style.backdropFilter ||
+    element.style.webkitBackdropFilter
+  ) {
+    const clearedBackdropValue =
+      baseNonEffectBackdropFilter || (persistedTarget.adjustHadComputedBackdropBlur ? "none" : "");
+    element.style.backdropFilter = clearedBackdropValue;
+    element.style.webkitBackdropFilter = clearedBackdropValue;
+  }
+
+  element.__chatContextPickerEffectState = allLayers.map((layer) => cloneShadowLayer(layer));
   syncAssociatedAdjustTargetsFromSource();
 }
 
@@ -4883,11 +5136,18 @@ function isSameFillOverlayLayer(first, second) {
 }
 
 function isSameShadowConfig(first, second) {
+  const firstType = normalizeEffectType(first?.type, "outer");
+  const secondType = normalizeEffectType(second?.type, "outer");
+  if (firstType !== secondType) {
+    return false;
+  }
+  if (isBlurEffectType(firstType)) {
+    return Math.round(Number(first?.blur || 0)) === Math.round(Number(second?.blur || 0));
+  }
   return (
     Math.round(Number(first?.x || 0)) === Math.round(Number(second?.x || 0)) &&
     Math.round(Number(first?.y || 0)) === Math.round(Number(second?.y || 0)) &&
     Math.round(Number(first?.blur || 0)) === Math.round(Number(second?.blur || 0)) &&
-    (first?.type === "inner" ? "inner" : "outer") === (second?.type === "inner" ? "inner" : "outer") &&
     (normalizeHexColor(first?.colorHex || DEFAULT_FILL_HEX) || DEFAULT_FILL_HEX) ===
       (normalizeHexColor(second?.colorHex || DEFAULT_FILL_HEX) || DEFAULT_FILL_HEX) &&
     Math.round(clampAlpha(first?.alpha, DEFAULT_SHADOW_ALPHA) * 100) ===
@@ -5021,10 +5281,18 @@ function buildAdjustOutlineOperationLogs(target, kind) {
 }
 
 function describeAdjustShadowLayer(layer) {
-  const shadowType = layer?.type === "inner" || layer?.config?.type === "inner" ? "内阴影" : "外阴影";
-  const config = layer?.config || getDefaultShadowConfig(shadowType === "内阴影" ? "inner" : "outer");
+  const effectType = normalizeEffectType(layer?.type || layer?.config?.type, "outer");
+  const label = getEffectTypeLabel(effectType);
+  const config = layer?.config || getDefaultShadowConfig(effectType);
+  const blurPx = Math.max(0, Math.round(Number(config.blur) || 0));
+  if (effectType === "blur") {
+    return `${label}，模糊半径 ${blurPx}px（filter: blur(${blurPx}px)）`;
+  }
+  if (effectType === "backdrop-blur") {
+    return `${label}，模糊半径 ${blurPx}px（backdrop-filter: blur(${blurPx}px)）`;
+  }
   const colorCss = buildAdjustColorCss(config.colorHex || DEFAULT_FILL_HEX, config.alpha ?? DEFAULT_SHADOW_ALPHA);
-  return `${shadowType}，X ${Math.round(config.x)}px，Y ${Math.round(config.y)}px，Blur ${Math.round(config.blur)}px，颜色 ${formatAdjustColorValue(colorCss)}`;
+  return `${label}，X ${Math.round(config.x)}px，Y ${Math.round(config.y)}px，Blur ${blurPx}px，颜色 ${formatAdjustColorValue(colorCss)}`;
 }
 
 function buildAdjustFillOperationLogs(target) {
@@ -5106,13 +5374,16 @@ function buildAdjustShadowOperationLogs(target) {
 
   baselineLayers.forEach((layer, index) => {
     if (!currentById.has(layer.id)) {
-      operations.push(`删除第 ${index + 1} 个阴影层（${layer.type === "inner" ? "内阴影" : "外阴影"}）`);
+      operations.push(`删除第 ${index + 1} 个效果层（${getEffectTypeLabel(layer.type)}）`);
     }
   });
 
   currentLayers.forEach((layer, index) => {
     if (!baselineById.has(layer.id)) {
-      operations.push(`新增第 ${index + 1} 个阴影层：${describeAdjustShadowLayer(layer)}`);
+      operations.push(`新增第 ${index + 1} 个效果层：${describeAdjustShadowLayer(layer)}`);
+      if (layer.visible === false) {
+        operations.push(`隐藏第 ${index + 1} 个效果层（${getEffectTypeLabel(layer.type)}）`);
+      }
       return;
     }
 
@@ -5122,14 +5393,14 @@ function buildAdjustShadowOperationLogs(target) {
     }
 
     if ((baselineEntry.visible !== false) !== (layer.visible !== false)) {
-      operations.push(`${layer.visible !== false ? "显示" : "隐藏"}第 ${index + 1} 个阴影层（${layer.type === "inner" ? "内阴影" : "外阴影"}）`);
+      operations.push(`${layer.visible !== false ? "显示" : "隐藏"}第 ${index + 1} 个效果层（${getEffectTypeLabel(layer.type)}）`);
     }
 
     const shadowTypeChanged =
-      (baselineEntry.type === "inner" ? "inner" : "outer") !== (layer.type === "inner" ? "inner" : "outer");
+      normalizeEffectType(baselineEntry.type, "outer") !== normalizeEffectType(layer.type, "outer");
     const shadowConfigChanged = !isSameShadowConfig(baselineEntry.config, layer.config);
     if (shadowTypeChanged || shadowConfigChanged) {
-      operations.push(`将第 ${index + 1} 个阴影层改为 ${describeAdjustShadowLayer(layer)}`);
+      operations.push(`将第 ${index + 1} 个效果层改为 ${describeAdjustShadowLayer(layer)}`);
     }
   });
 
@@ -5227,7 +5498,7 @@ function getAdjustPromptText(target) {
   }
 
   if (shadowOperations.length) {
-    lines.push(`阴影操作：${shadowOperations.join("；")}。`);
+    lines.push(`效果操作：${shadowOperations.join("；")}。`);
   }
 
   return lines.join("\n");
@@ -5384,17 +5655,17 @@ function getActiveShadowConfig(target = state.adjustTarget, shadowType = state.s
     return null;
   }
 
+  const normalizedType = normalizeEffectType(shadowType, "outer");
   if (state.shadowPopoverOverlayIndex !== null) {
-    const overlayType = state.shadowPopoverType === "inner" ? "inner" : "outer";
     return (
       persistedTarget.adjustAddedOuterShadowLayers?.[state.shadowPopoverOverlayIndex]?.config ||
-      getDefaultShadowConfig(overlayType)
+      getDefaultShadowConfig(normalizedType)
     );
   }
 
-  return shadowType === "inner"
+  return normalizedType === "inner"
     ? persistedTarget.adjustShadowInnerConfig || getDefaultShadowConfig("inner")
-    : persistedTarget.adjustShadowOuterConfig || getDefaultShadowConfig("outer");
+    : persistedTarget.adjustShadowOuterConfig || getDefaultShadowConfig(normalizedType);
 }
 
 function getActiveFillConfig(target = state.adjustTarget) {
@@ -6369,14 +6640,25 @@ function syncShadowPopoverFromTarget(target = state.adjustTarget) {
     return;
   }
 
-  const config = getActiveShadowConfig(target, state.shadowPopoverType);
+  const effectType = normalizeEffectType(state.shadowPopoverType, "outer");
+  const config = getActiveShadowConfig(target, effectType);
   if (!config) {
     return;
   }
 
+  const isBlurOnly = isBlurEffectType(effectType);
+  state.shadowPopover.dataset.effectType = effectType;
+
   state.shadowControls.segments?.forEach((segment) => {
-    segment.dataset.state = segment.dataset.shadowPopoverType === state.shadowPopoverType ? "active" : "inactive";
+    segment.dataset.state = segment.dataset.shadowPopoverType === effectType ? "active" : "inactive";
   });
+
+  if (state.shadowControls.offsetSection) {
+    state.shadowControls.offsetSection.hidden = isBlurOnly;
+  }
+  if (state.shadowControls.colorSection) {
+    state.shadowControls.colorSection.hidden = isBlurOnly;
+  }
 
   if (state.shadowControls.x) {
     state.shadowControls.x.value = String(Math.round(config.x));
@@ -6764,7 +7046,7 @@ function openShadowPopover(shadowType = "outer", anchorRect = null, { overlayInd
   closeSizeMenu();
   closeGapMenu();
   closeFillPopover();
-  state.shadowPopoverType = shadowType === "inner" ? "inner" : "outer";
+  state.shadowPopoverType = normalizeEffectType(shadowType, "outer");
   state.shadowPopoverOverlayIndex = Number.isInteger(overlayIndex) && overlayIndex >= 0 ? overlayIndex : null;
   state.shadowPopoverAnchorRect = anchorRect || state.shadowPopoverAnchorRect;
   syncShadowPopoverFromTarget(state.adjustTarget);
@@ -7369,10 +7651,15 @@ function setShadowPopoverType(
   }
 
   const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
-  const previousType = state.shadowPopoverType === "inner" ? "inner" : "outer";
+  const previousType = normalizeEffectType(state.shadowPopoverType, "outer");
   const previousOverlayIndex = state.shadowPopoverOverlayIndex;
-  state.shadowPopoverType = shadowType === "inner" ? "inner" : "outer";
+  const nextType = normalizeEffectType(shadowType, "outer");
+  state.shadowPopoverType = nextType;
   state.shadowPopoverOverlayIndex = previousOverlayIndex;
+
+  if (isBlurEffectType(nextType) && state.fillPopover?.dataset.open === "true" && state.fillPopoverSource === "shadow") {
+    closeFillPopover();
+  }
 
   if (ensureEnabled) {
     if (previousOverlayIndex !== null) {
@@ -7381,18 +7668,19 @@ function setShadowPopoverType(
       if (currentLayer) {
         overlayLayers[previousOverlayIndex] = {
           ...currentLayer,
-          type: state.shadowPopoverType,
+          type: nextType,
           visible: currentLayer.visible !== false,
           config: {
-            ...(currentLayer.config || getDefaultShadowConfig(previousType)),
-            type: state.shadowPopoverType
+            ...getDefaultShadowConfig(nextType),
+            ...(currentLayer.config || {}),
+            type: nextType
           }
         };
         persistedTarget.adjustAddedOuterShadowLayers = overlayLayers;
       } else {
         state.shadowPopoverOverlayIndex = null;
       }
-    } else if (previousType !== state.shadowPopoverType) {
+    } else if (previousType !== nextType) {
       const previousConfig =
         previousType === "inner"
           ? persistedTarget.adjustShadowInnerConfig || getDefaultShadowConfig("inner")
@@ -7458,16 +7746,17 @@ function applyShadowPopoverInput(prop, rawValue, { commit = false, sync = true }
   }
 
   const persistedTarget = ensureAdjustLayerState(state.adjustTarget);
-  const shadowType = state.shadowPopoverType === "inner" ? "inner" : "outer";
+  const shadowType = normalizeEffectType(state.shadowPopoverType, "outer");
   const configKey = shadowType === "inner" ? "adjustShadowInnerConfig" : "adjustShadowOuterConfig";
   const enabledKey = shadowType === "inner" ? "adjustShadowInnerEnabled" : "adjustShadowOuterEnabled";
   const visibleKey = shadowType === "inner" ? "adjustShadowInnerVisible" : "adjustShadowOuterVisible";
   const overlayIndex = state.shadowPopoverOverlayIndex;
   const config = {
+    ...getDefaultShadowConfig(shadowType),
     ...(
-      overlayIndex !== null && shadowType === "outer"
-        ? persistedTarget.adjustAddedOuterShadowLayers?.[overlayIndex]?.config || getDefaultShadowConfig("outer")
-        : persistedTarget[configKey] || getDefaultShadowConfig(shadowType)
+      overlayIndex !== null
+        ? persistedTarget.adjustAddedOuterShadowLayers?.[overlayIndex]?.config || {}
+        : persistedTarget[configKey] || {}
     ),
     type: shadowType
   };
