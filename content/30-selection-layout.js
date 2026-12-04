@@ -1,185 +1,92 @@
-// Selection, hover, layout dragging, and prompt editing are grouped here.
+// Selection, association, overlays, layout drag-and-drop, and prompt editing.
 function isSameTarget(a, b) {
-  if (!a || !b || a.kind !== b.kind) {
-    return false;
-  }
-
-  return getTargetNode(a) === getTargetNode(b);
+  return Boolean(a && b && a.kind === b.kind && getTargetNode(a) === getTargetNode(b));
 }
 
-function hasSelectedTarget(target) {
-  return state.selectedTargets.some((item) => isSameTarget(item, target));
-}
-
-function findSelectedTarget(target) {
-  return state.selectedTargets.find((item) => isSameTarget(item, target)) || null;
-}
+function hasSelectedTarget(target) { return state.selectedTargets.some((item) => isSameTarget(item, target)); }
+function findSelectedTarget(target) { return state.selectedTargets.find((item) => isSameTarget(item, target)) || null; }
 
 function findDetachedPersistedMatch(candidateTarget) {
-  const isConnected =
-    typeof isTargetElementConnected === "function"
-      ? isTargetElementConnected(candidateTarget)
-      : Boolean(candidateTarget?.element?.isConnected || candidateTarget?.node?.isConnected);
-  if (!candidateTarget || !isConnected) {
-    return null;
-  }
+  const checkConnected = (t) => typeof isTargetElementConnected === "function"
+    ? isTargetElementConnected(t)
+    : Boolean(t?.element?.isConnected || t?.node?.isConnected);
+  if (!candidateTarget || !checkConnected(candidateTarget)) return null;
+  const el = getTargetElement(candidateTarget);
+  if (!(el instanceof Element)) return null;
+  const selector = cssPath(el);
+  const label = getTargetLabel(candidateTarget);
+  const role = el.getAttribute?.("role") || "";
+  const text = truncate(candidateTarget.kind === "text" ? candidateTarget.node?.textContent || "" : el.innerText || el.textContent || "", 300);
 
-  const candidateElement = getTargetElement(candidateTarget);
-  if (!(candidateElement instanceof Element)) {
-    return null;
-  }
-
-  const candidateSelector = cssPath(candidateElement);
-  const candidateLabel = getTargetLabel(candidateTarget);
-  const candidateRole = candidateElement.getAttribute?.("role") || "";
-  const candidateText = truncate(
-    candidateTarget.kind === "text"
-      ? candidateTarget.node?.textContent || ""
-      : candidateElement.innerText || candidateElement.textContent || "",
-    300
-  );
-
-  return (
-    state.selectedTargets.find((item) => {
-      const itemConnected =
-        typeof isTargetElementConnected === "function"
-          ? isTargetElementConnected(item)
-          : Boolean(item?.element?.isConnected || item?.node?.isConnected);
-      if (!item || item.kind !== candidateTarget.kind || itemConnected) {
-        return false;
-      }
-      const snapshot = item.persistedSnapshot;
-      if (!snapshot) {
-        return false;
-      }
-      if (snapshot.selector !== candidateSelector || snapshot.label !== candidateLabel) {
-        return false;
-      }
-      if ((snapshot.role || "") !== candidateRole) {
-        return false;
-      }
-      return (snapshot.text || "") === candidateText;
-    }) || null
-  );
+  return state.selectedTargets.find((item) => {
+    if (!item || item.kind !== candidateTarget.kind || checkConnected(item)) return false;
+    const snap = item.persistedSnapshot;
+    return Boolean(snap && snap.selector === selector && snap.label === label && (snap.role || "") === role && (snap.text || "") === text);
+  }) || null;
 }
 
 function rebindPersistedTarget(existingTarget, liveTarget) {
-  if (!existingTarget || !liveTarget || existingTarget.kind !== liveTarget.kind) {
-    return existingTarget;
-  }
-
-  const previousElement = getTargetElement(existingTarget);
-  const nextElement = getTargetElement(liveTarget);
+  if (!existingTarget || !liveTarget || existingTarget.kind !== liveTarget.kind) return existingTarget;
+  const prevEl = getTargetElement(existingTarget);
+  const nextEl = getTargetElement(liveTarget);
   if (existingTarget.kind === "text") {
     existingTarget.node = liveTarget.node;
     existingTarget.parentElement = liveTarget.parentElement;
   } else {
     existingTarget.element = liveTarget.element;
   }
-
-  if (
-    previousElement instanceof Element &&
-    nextElement instanceof Element &&
-    previousElement !== nextElement &&
-    typeof ADJUSTABLE_STYLE_PROPS !== "undefined" &&
-    Array.isArray(ADJUSTABLE_STYLE_PROPS)
-  ) {
-    ADJUSTABLE_STYLE_PROPS.forEach((prop) => {
-      if (previousElement.style?.[prop]) {
-        nextElement.style[prop] = previousElement.style[prop];
-      }
-    });
+  if (prevEl instanceof Element && nextEl instanceof Element && prevEl !== nextEl && typeof ADJUSTABLE_STYLE_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_STYLE_PROPS)) {
+    ADJUSTABLE_STYLE_PROPS.forEach((prop) => { if (prevEl.style?.[prop]) nextEl.style[prop] = prevEl.style[prop]; });
   }
-
-  if (typeof captureTargetSnapshot === "function") {
-    captureTargetSnapshot(existingTarget);
-  }
+  if (typeof captureTargetSnapshot === "function") captureTargetSnapshot(existingTarget);
   return existingTarget;
 }
 
+// --- Association mode ---
 function syncAssociationModeControl() {
-  const toggle =
-    state.associationModeToggle ||
-    state.adjustControls?.associationModeToggle ||
-    state.adjustPopover?.querySelector?.('[data-action="toggle-association-mode"]');
-  if (!toggle) {
-    return;
-  }
-
+  const toggle = state.associationModeToggle || state.adjustControls?.associationModeToggle || state.adjustPopover?.querySelector?.('[data-action="toggle-association-mode"]');
+  if (!toggle) return;
   state.associationModeToggle = toggle;
   toggle.dataset.state = state.associationMode ? "active" : "default";
   toggle.setAttribute("aria-checked", state.associationMode ? "true" : "false");
 }
 
 function getAssociationClassList(element) {
-  if (!(element instanceof Element)) {
-    return [];
-  }
-
-  return [...element.classList]
-    .filter((className) => !className.startsWith("chat-context-picker-"))
-    .sort();
+  return element instanceof Element ? [...element.classList].filter((c) => !c.startsWith("chat-context-picker-")).sort() : [];
 }
 
-function getAssociationClassSignature(element) {
-  return getAssociationClassList(element).join(".");
-}
+function getAssociationClassSignature(element) { return getAssociationClassList(element).join("."); }
 
 function areAssociationClassesShared(sourceClasses, candidateClasses) {
-  if (!sourceClasses.length || !candidateClasses.length) {
-    return false;
-  }
-
+  if (!sourceClasses.length || !candidateClasses.length) return false;
   const candidateSet = new Set(candidateClasses);
-  let sharedCount = 0;
-  sourceClasses.forEach((className) => {
-    if (candidateSet.has(className)) {
-      sharedCount += 1;
-    }
-  });
-  if (!sharedCount) {
-    return false;
-  }
-
-  const unionCount = sourceClasses.length + candidateClasses.length - sharedCount;
-  return sharedCount / Math.max(unionCount, 1) >= 0.5;
+  const shared = sourceClasses.filter((c) => candidateSet.has(c)).length;
+  return shared > 0 && shared / Math.max(sourceClasses.length + candidateClasses.length - shared, 1) >= 0.5;
 }
 
 function getAssociationChildSignature(element) {
-  if (!(element instanceof Element) || isSvgResourceElement(element)) {
-    return "";
-  }
-
+  if (!(element instanceof Element) || isSvgResourceElement(element)) return "";
   return [...element.children]
     .filter((child) => child instanceof Element && isSelectableElement(child) && hasVisibleBox(child))
     .slice(0, 8)
     .map((child) => {
-      const tag = child.tagName.toLowerCase();
-      const classes = getAssociationClassSignature(child);
-      const visibleChildren = [...child.children].filter(
-        (grandchild) => grandchild instanceof Element && hasVisibleBox(grandchild)
-      ).length;
-      return `${tag}:${classes}:${visibleChildren}`;
-    })
-    .join("|");
+      const visible = [...child.children].filter((g) => g instanceof Element && hasVisibleBox(g)).length;
+      return `${child.tagName.toLowerCase()}:${getAssociationClassSignature(child)}:${visible}`;
+    }).join("|");
 }
 
 function getAssociationProfile(element) {
   const styles = window.getComputedStyle(element);
-  const tag = element.tagName.toLowerCase();
   const classList = getAssociationClassList(element);
   const childSignature = getAssociationChildSignature(element);
   const isSvg = isSvgResourceElement(element);
-  const hasVisibleElementChildren = !isSvg && Boolean(childSignature);
-  const hasText = !isSvg && Boolean(String(element.textContent || "").trim());
-
   return {
-    tag,
+    tag: element.tagName.toLowerCase(),
     classList,
     classes: classList.join("."),
     childSignature,
-    isLeaf: isSvg || !hasVisibleElementChildren,
-    hasText,
+    isLeaf: isSvg || !childSignature,
+    hasText: !isSvg && Boolean(String(element.textContent || "").trim()),
     role: element.getAttribute("role") || "",
     display: styles.display,
     flexDirection: styles.flexDirection || "",
@@ -192,670 +99,303 @@ function getAssociationProfile(element) {
 }
 
 function areAssociationNumbersClose(a, b, ratio = 0.22, pixels = 12) {
-  if (!Number.isFinite(a) || !Number.isFinite(b)) {
-    return false;
-  }
-
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
   const diff = Math.abs(a - b);
   return diff <= pixels || diff <= Math.max(a, b, 1) * ratio;
-}
-
-function areAssociationBoxesCompatible(sourceProfile, candidateProfile) {
-  const sourceRect = sourceProfile.rect;
-  const candidateRect = candidateProfile.rect;
-  if (
-    sourceRect.width <= 0 ||
-    sourceRect.height <= 0 ||
-    candidateRect.width <= 0 ||
-    candidateRect.height <= 0
-  ) {
-    return false;
-  }
-
-  return (
-    areAssociationNumbersClose(sourceRect.width, candidateRect.width) &&
-    areAssociationNumbersClose(sourceRect.height, candidateRect.height)
-  );
-}
-
-function areAssociationHeightsCompatible(sourceProfile, candidateProfile) {
-  const sourceRect = sourceProfile.rect;
-  const candidateRect = candidateProfile.rect;
-  if (sourceRect.height <= 0 || candidateRect.height <= 0) {
-    return false;
-  }
-
-  return areAssociationNumbersClose(sourceRect.height, candidateRect.height, 0.25, 8);
-}
-
-function areAssociationWidthsCompatible(sourceProfile, candidateProfile) {
-  const sourceRect = sourceProfile.rect;
-  const candidateRect = candidateProfile.rect;
-  if (sourceRect.width <= 0 || candidateRect.width <= 0) {
-    return false;
-  }
-
-  return areAssociationNumbersClose(sourceRect.width, candidateRect.width, 0.18, 12);
 }
 
 function areAssociationElementsCompatible(sourceElement, candidateElement, options = {}) {
   const requireSameParent = options.requireSameParent !== false;
   const allowStructuralMatch = options.allowStructuralMatch === true;
-  if (
-    !(sourceElement instanceof Element) ||
-    !(candidateElement instanceof Element) ||
-    sourceElement === candidateElement ||
-    sourceElement.contains(candidateElement) ||
-    candidateElement.contains(sourceElement) ||
-    !isSelectableElement(candidateElement) ||
-    !hasVisibleBox(candidateElement)
-  ) {
-    return false;
-  }
+  if (!(sourceElement instanceof Element) || !(candidateElement instanceof Element) || sourceElement === candidateElement ||
+      sourceElement.contains(candidateElement) || candidateElement.contains(sourceElement) ||
+      !isSelectableElement(candidateElement) || !hasVisibleBox(candidateElement)) return false;
+  if (requireSameParent && sourceElement.parentElement !== candidateElement.parentElement) return false;
 
-  if (requireSameParent && sourceElement.parentElement !== candidateElement.parentElement) {
-    return false;
-  }
+  const s = getAssociationProfile(sourceElement);
+  const c = getAssociationProfile(candidateElement);
+  if (s.tag !== c.tag) return false;
 
-  const sourceProfile = getAssociationProfile(sourceElement);
-  const candidateProfile = getAssociationProfile(candidateElement);
-  if (sourceProfile.tag !== candidateProfile.tag) {
-    return false;
-  }
+  const classMatch = Boolean(s.classes || c.classes) && s.classes === c.classes;
+  const sharedClassMatch = !classMatch && areAssociationClassesShared(s.classList, c.classList);
+  const noClassMatch = !s.classes && !c.classes;
+  const childSigMatch = Boolean(s.childSignature || c.childSignature) && s.childSignature === c.childSignature;
+  const bothLeaf = s.isLeaf && c.isLeaf;
+  const typographyMatch = bothLeaf && s.hasText && c.hasText && Boolean(s.fontSize) && s.fontSize === c.fontSize && s.fontWeight === c.fontWeight;
+  const roleMatch = s.role === c.role;
+  const layoutMatch = s.display === c.display && s.flexDirection === c.flexDirection && s.gridTemplateColumns === c.gridTemplateColumns;
+  const validRects = s.rect.width > 0 && s.rect.height > 0 && c.rect.width > 0 && c.rect.height > 0;
+  const boxMatch = validRects && areAssociationNumbersClose(s.rect.width, c.rect.width) && areAssociationNumbersClose(s.rect.height, c.rect.height);
+  const heightMatch = !boxMatch && bothLeaf && s.rect.height > 0 && c.rect.height > 0 && areAssociationNumbersClose(s.rect.height, c.rect.height, 0.25, 8);
+  const widthMatch = !boxMatch && !bothLeaf && s.rect.width > 0 && c.rect.width > 0 && areAssociationNumbersClose(s.rect.width, c.rect.width, 0.18, 12);
 
-  const classMatch =
-    Boolean(sourceProfile.classes || candidateProfile.classes) &&
-    sourceProfile.classes === candidateProfile.classes;
-  const sharedClassMatch =
-    !classMatch && areAssociationClassesShared(sourceProfile.classList, candidateProfile.classList);
-  const noClassMatch = !sourceProfile.classes && !candidateProfile.classes;
-  const childSignatureMatch =
-    Boolean(sourceProfile.childSignature || candidateProfile.childSignature) &&
-    sourceProfile.childSignature === candidateProfile.childSignature;
-  const bothLeafMatch = sourceProfile.isLeaf && candidateProfile.isLeaf;
-  const typographyMatch =
-    bothLeafMatch &&
-    sourceProfile.hasText &&
-    candidateProfile.hasText &&
-    Boolean(sourceProfile.fontSize) &&
-    sourceProfile.fontSize === candidateProfile.fontSize &&
-    sourceProfile.fontWeight === candidateProfile.fontWeight;
-  const roleMatch = sourceProfile.role === candidateProfile.role;
-  const layoutMatch =
-    sourceProfile.display === candidateProfile.display &&
-    sourceProfile.flexDirection === candidateProfile.flexDirection &&
-    sourceProfile.gridTemplateColumns === candidateProfile.gridTemplateColumns;
-  const boxMatch = areAssociationBoxesCompatible(sourceProfile, candidateProfile);
-  const heightMatch = !boxMatch && bothLeafMatch && areAssociationHeightsCompatible(sourceProfile, candidateProfile);
-  const widthMatch = !boxMatch && !bothLeafMatch && areAssociationWidthsCompatible(sourceProfile, candidateProfile);
+  const score = (classMatch ? 3 : 0) + (sharedClassMatch ? 2 : 0) + (noClassMatch ? 1 : 0) +
+    (childSigMatch ? 2 : 0) + (bothLeaf ? 1 : 0) + (typographyMatch ? 1 : 0) + (roleMatch ? 1 : 0) +
+    (layoutMatch ? 1 : 0) + (boxMatch ? 2 : 0) + (heightMatch ? 1 : 0) + (widthMatch ? 1 : 0) + (allowStructuralMatch ? 2 : 0);
 
-  let score = 0;
-  if (classMatch) score += 3;
-  if (sharedClassMatch) score += 2;
-  if (noClassMatch) score += 1;
-  if (childSignatureMatch) score += 2;
-  if (bothLeafMatch) score += 1;
-  if (typographyMatch) score += 1;
-  if (roleMatch) score += 1;
-  if (layoutMatch) score += 1;
-  if (boxMatch) score += 2;
-  if (heightMatch) score += 1;
-  if (widthMatch) score += 1;
-  if (allowStructuralMatch) score += 2;
-
-  return (
-    score >= 5 ||
-    (classMatch && (boxMatch || heightMatch || typographyMatch)) ||
-    (childSignatureMatch && layoutMatch && boxMatch)
-  );
+  return score >= 5 || (classMatch && (boxMatch || heightMatch || typographyMatch)) || (childSigMatch && layoutMatch && boxMatch);
 }
 
-function areAssociatedElements(sourceElement, candidateElement) {
-  return areAssociationElementsCompatible(sourceElement, candidateElement);
-}
-
-function areAssociatedDescendantElements(sourceElement, candidateElement) {
-  return areAssociationElementsCompatible(sourceElement, candidateElement, {
-    requireSameParent: false,
-    allowStructuralMatch: true
-  });
+function areAssociatedElements(source, candidate) { return areAssociationElementsCompatible(source, candidate); }
+function areAssociatedDescendantElements(source, candidate) {
+  return areAssociationElementsCompatible(source, candidate, { requireSameParent: false, allowStructuralMatch: true });
 }
 
 function isAssociableTarget(target) {
-  if (!target) {
-    return false;
-  }
-
-  if (isElementTarget(target)) {
-    return target.element instanceof Element;
-  }
-
-  if (target.kind === "text") {
-    return target.node?.nodeType === Node.TEXT_NODE && target.parentElement instanceof Element;
-  }
-
-  return false;
+  if (!target) return false;
+  if (isElementTarget(target)) return target.element instanceof Element;
+  return target.kind === "text" && target.node?.nodeType === Node.TEXT_NODE && target.parentElement instanceof Element;
 }
 
 function getMeaningfulDirectTextNodes(element) {
-  if (!(element instanceof Element)) {
-    return [];
-  }
-
-  return [...element.childNodes].filter((node) => hasMeaningfulText(node));
+  return element instanceof Element ? [...element.childNodes].filter(hasMeaningfulText) : [];
 }
 
 function getAssociatedTextNodeForElement(sourceTarget, candidateElement) {
-  if (sourceTarget?.kind !== "text" || !(candidateElement instanceof Element)) {
-    return null;
-  }
-
+  if (sourceTarget?.kind !== "text" || !(candidateElement instanceof Element)) return null;
   const sourceParent = getTargetElement(sourceTarget);
-  if (candidateElement === sourceParent && hasMeaningfulText(sourceTarget.node)) {
-    return sourceTarget.node;
-  }
-
-  const sourceTextNodes = getMeaningfulDirectTextNodes(sourceParent);
-  const sourceIndex = sourceTextNodes.indexOf(sourceTarget.node);
-  const candidateTextNodes = getMeaningfulDirectTextNodes(candidateElement);
-  if (!candidateTextNodes.length) {
-    return null;
-  }
-
-  if (sourceIndex >= 0 && candidateTextNodes[sourceIndex]) {
-    return candidateTextNodes[sourceIndex];
-  }
-
-  return candidateTextNodes[0] || null;
+  if (candidateElement === sourceParent && hasMeaningfulText(sourceTarget.node)) return sourceTarget.node;
+  const sourceIndex = getMeaningfulDirectTextNodes(sourceParent).indexOf(sourceTarget.node);
+  const candidateNodes = getMeaningfulDirectTextNodes(candidateElement);
+  return candidateNodes[sourceIndex] || candidateNodes[0] || null;
 }
 
 function getDirectAssociatedElementTargetsForElement(sourceElement) {
   const parent = sourceElement?.parentElement;
-  if (!(sourceElement instanceof Element) || !(parent instanceof Element)) {
-    return [];
-  }
-
+  if (!(sourceElement instanceof Element) || !(parent instanceof Element)) return [];
   return [...parent.children]
-    .filter((candidate) => candidate === sourceElement || areAssociatedElements(sourceElement, candidate))
-    .map((element) => createElementTarget(element));
+    .filter((c) => c === sourceElement || areAssociatedElements(sourceElement, c))
+    .map(createElementTarget);
 }
 
 function getElementPathWithinAncestor(ancestor, descendant) {
-  if (!(ancestor instanceof Element) || !(descendant instanceof Element) || !ancestor.contains(descendant)) {
-    return [];
-  }
-
+  if (!(ancestor instanceof Element) || !(descendant instanceof Element) || !ancestor.contains(descendant)) return [];
   const path = [];
   let current = descendant;
-
   while (current instanceof Element && current !== ancestor) {
     const parent = current.parentElement;
-    if (!(parent instanceof Element)) {
-      return [];
-    }
-
+    if (!(parent instanceof Element)) return [];
     const index = Array.prototype.indexOf.call(parent.children, current);
-    if (index < 0) {
-      return [];
-    }
+    if (index < 0) return [];
     path.unshift(index);
     current = parent;
   }
-
   return current === ancestor ? path : [];
 }
 
 function getDescendantByElementPath(root, path) {
-  if (!(root instanceof Element) || !Array.isArray(path)) {
-    return null;
-  }
-
+  if (!(root instanceof Element) || !Array.isArray(path)) return null;
   let current = root;
   for (const index of path) {
-    const next = current.children?.[index] || null;
-    if (!(next instanceof Element)) {
-      return null;
-    }
-    current = next;
+    current = current.children?.[index] || null;
+    if (!(current instanceof Element)) return null;
   }
-
   return current;
 }
 
 function findFallbackAssociatedDescendant(ancestor, associatedAncestor, sourceElement) {
-  if (
-    !(ancestor instanceof Element) ||
-    !(associatedAncestor instanceof Element) ||
-    !(sourceElement instanceof Element) ||
-    typeof ancestor.querySelectorAll !== "function" ||
-    typeof associatedAncestor.querySelectorAll !== "function"
-  ) {
-    return null;
-  }
-
+  if (!(ancestor instanceof Element) || !(associatedAncestor instanceof Element) || !(sourceElement instanceof Element) ||
+      typeof ancestor.querySelectorAll !== "function" || typeof associatedAncestor.querySelectorAll !== "function") return null;
   const tag = sourceElement.tagName.toLowerCase();
-  const sourceMatches = [...ancestor.querySelectorAll(tag)].filter(
-    (el) => el === sourceElement || (isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el))
-  );
-  if (sourceMatches.length !== 1) {
-    return null;
-  }
-
-  const candidateMatches = [...associatedAncestor.querySelectorAll(tag)].filter(
-    (el) => isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el)
-  );
+  const isMatch = (el) => isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el);
+  if ([...ancestor.querySelectorAll(tag)].filter((el) => el === sourceElement || isMatch(el)).length !== 1) return null;
+  const candidateMatches = [...associatedAncestor.querySelectorAll(tag)].filter(isMatch);
   return candidateMatches.length === 1 ? candidateMatches[0] : null;
 }
 
 function getAssociatedDescendantElementTargets(sourceElement) {
-  if (!(sourceElement instanceof Element)) {
-    return [];
-  }
-
+  if (!(sourceElement instanceof Element)) return [];
   let ancestor = getSelectableParent(sourceElement);
-  let depth = 0;
-
-  while (ancestor instanceof Element && depth < 6) {
+  for (let depth = 0; ancestor instanceof Element && depth < 6; depth += 1) {
     const path = getElementPathWithinAncestor(ancestor, sourceElement);
     const ancestorTargets = path.length ? getDirectAssociatedElementTargetsForElement(ancestor) : [];
-
     if (ancestorTargets.length > 1) {
-      const descendantTargets = ancestorTargets
-        .map((target) => getTargetElement(target))
-        .map((associatedAncestor) => {
-          if (associatedAncestor === ancestor) {
-            return sourceElement;
-          }
-
-          const byPath = getDescendantByElementPath(associatedAncestor, path);
-          if (
-            byPath instanceof Element &&
-            isSelectableElement(byPath) &&
-            hasVisibleBox(byPath) &&
-            areAssociatedDescendantElements(sourceElement, byPath)
-          ) {
-            return byPath;
-          }
-
-          return findFallbackAssociatedDescendant(ancestor, associatedAncestor, sourceElement);
-        })
-        .filter((candidate) => {
-          if (candidate === sourceElement) {
-            return true;
-          }
-          return (
-            candidate instanceof Element &&
-            isSelectableElement(candidate) &&
-            hasVisibleBox(candidate) &&
-            areAssociatedDescendantElements(sourceElement, candidate)
-          );
-        })
-        .map((element) => createElementTarget(element));
-
-      const mergedTargets = mergeTargetsByIdentity(descendantTargets);
-      if (mergedTargets.length > 1) {
-        return mergedTargets;
-      }
+      const validDesc = (el) => el instanceof Element && isSelectableElement(el) && hasVisibleBox(el) && areAssociatedDescendantElements(sourceElement, el);
+      const targets = ancestorTargets.map(getTargetElement).map((assocAnc) => {
+        if (assocAnc === ancestor) return sourceElement;
+        const byPath = getDescendantByElementPath(assocAnc, path);
+        return validDesc(byPath) ? byPath : findFallbackAssociatedDescendant(ancestor, assocAnc, sourceElement);
+      }).filter((c) => c === sourceElement || validDesc(c)).map(createElementTarget);
+      const merged = mergeTargetsByIdentity(targets);
+      if (merged.length > 1) return merged;
     }
-
     ancestor = getSelectableParent(ancestor);
-    depth += 1;
   }
-
   return [];
 }
 
-function getAssociationPrimaryTarget(target) {
-  if (!isAssociableTarget(target)) {
-    return target;
-  }
-
-  return target;
-}
-
 function mapAssociatedElementTargetsToTargetKind(primaryTarget, elementTargets) {
-  if (primaryTarget?.kind !== "text") {
-    return elementTargets;
-  }
-
-  const sourceElement = getTargetElement(primaryTarget);
-  const textTargets = elementTargets
-    .map((item) => getTargetElement(item))
-    .map((element) => {
-      if (element === sourceElement) {
-        return primaryTarget;
-      }
-      const textNode = getAssociatedTextNodeForElement(primaryTarget, element);
-      return textNode ? createTextTarget(textNode) : null;
-    })
-    .filter(Boolean);
-
+  if (primaryTarget?.kind !== "text") return elementTargets;
+  const sourceEl = getTargetElement(primaryTarget);
+  const textTargets = elementTargets.map(getTargetElement).map((el) => {
+    if (el === sourceEl) return primaryTarget;
+    const node = getAssociatedTextNodeForElement(primaryTarget, el);
+    return node ? createTextTarget(node) : null;
+  }).filter(Boolean);
   const merged = mergeTargetsByIdentity(textTargets);
   return merged.length ? merged : [primaryTarget];
 }
 
 function getAssociatedElementTargets(target) {
-  if (!isAssociableTarget(target)) {
-    return target ? [target] : [];
-  }
-
-  const primaryTarget = getAssociationPrimaryTarget(target);
-  const sourceElement = getTargetElement(primaryTarget);
-  const directTargets = getDirectAssociatedElementTargetsForElement(sourceElement);
-  if (directTargets.length > 1) {
-    return mapAssociatedElementTargetsToTargetKind(primaryTarget, directTargets);
-  }
-
-  const descendantTargets = getAssociatedDescendantElementTargets(sourceElement);
-  if (descendantTargets.length > 1) {
-    return mapAssociatedElementTargetsToTargetKind(primaryTarget, descendantTargets);
-  }
-
-  return [primaryTarget];
+  if (!isAssociableTarget(target)) return target ? [target] : [];
+  const sourceEl = getTargetElement(target);
+  const direct = getDirectAssociatedElementTargetsForElement(sourceEl);
+  if (direct.length > 1) return mapAssociatedElementTargetsToTargetKind(target, direct);
+  const desc = getAssociatedDescendantElementTargets(sourceEl);
+  return desc.length > 1 ? mapAssociatedElementTargetsToTargetKind(target, desc) : [target];
 }
 
 function isAssociatedElementTargetForSource(sourceTarget, candidateTarget) {
-  if (!isAssociableTarget(sourceTarget) || !isAssociableTarget(candidateTarget)) {
-    return false;
-  }
-
-  return getAssociatedElementTargets(sourceTarget).some((target) => isSameTarget(target, candidateTarget));
+  return isAssociableTarget(sourceTarget) && isAssociableTarget(candidateTarget) &&
+    getAssociatedElementTargets(sourceTarget).some((t) => isSameTarget(t, candidateTarget));
 }
 
 function mergeTargetsByIdentity(targets) {
   const merged = [];
-  targets.forEach((target) => {
-    if (!target || merged.some((item) => isSameTarget(item, target))) {
-      return;
-    }
-    merged.push(target);
-  });
+  for (const t of targets) {
+    if (t && !merged.some((item) => isSameTarget(item, t))) merged.push(t);
+  }
   return merged;
 }
 
 function addTargetSelectionBatch(targets, preferredTarget = targets?.[0] || null, options = {}) {
   pruneSelectedTargets();
-  const normalizedTargets = mergeTargetsByIdentity(targets || []).filter(isLiveTarget);
-  const replaceTargets = mergeTargetsByIdentity(options.replaceTargets || []).filter(Boolean);
-  if (!normalizedTargets.length && !replaceTargets.length) {
-    return preferredTarget;
-  }
+  const normalized = mergeTargetsByIdentity(targets || []).filter(isLiveTarget);
+  const replace = mergeTargetsByIdentity(options.replaceTargets || []).filter(Boolean);
+  if (!normalized.length && !replace.length) return preferredTarget;
 
   const previous = snapshotSelection();
-  if (replaceTargets.length) {
-    state.selectedTargets = state.selectedTargets.filter(
-      (item) => !replaceTargets.some((target) => isSameTarget(item, target))
-    );
+  if (replace.length) {
+    state.selectedTargets = state.selectedTargets.filter((item) => !replace.some((t) => isSameTarget(item, t)));
   }
-  normalizedTargets.forEach((target) => {
-    if (hasSelectedTarget(target)) {
-      return;
-    }
+  normalized.forEach((target) => {
+    if (hasSelectedTarget(target)) return;
     state.selectedTargets.push(target);
     if (isElementTarget(target)) {
       const parent = getSelectableParent(target.element);
-      if (parent) {
-        rememberSelectableChild(parent, target.element);
-      }
+      if (parent) rememberSelectableChild(parent, target.element);
     }
   });
 
-  const persistedTarget = findSelectedTarget(preferredTarget) || findSelectedTarget(normalizedTargets[0]) || normalizedTargets[0];
-  if (!areSelectionsEqual(previous, state.selectedTargets)) {
-    pushSelectionHistory(previous);
-  }
+  const persisted = findSelectedTarget(preferredTarget) || findSelectedTarget(normalized[0]) || normalized[0];
+  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
   renderSelection();
   refreshHighlights();
-  return persistedTarget;
+  return persisted;
 }
 
 function addAssociatedTargetSelection(target) {
-  if (!state.associationMode || !isAssociableTarget(target)) {
-    return addTargetSelection(target);
-  }
-
-  const primaryTarget = getAssociationPrimaryTarget(target);
-  const associatedTargets = getAssociatedElementTargets(primaryTarget);
-  const persistedTarget = addTargetSelectionBatch(
-    associatedTargets,
-    primaryTarget,
-    { replaceTargets: isSameTarget(primaryTarget, target) ? [] : [target] }
-  );
-  return persistedTarget;
+  if (!state.associationMode || !isAssociableTarget(target)) return addTargetSelection(target);
+  return addTargetSelectionBatch(getAssociatedElementTargets(target), target);
 }
 
 function expandAssociationForAdjustTarget() {
-  if (!state.associationMode || !isAssociableTarget(state.adjustTarget)) {
-    return 0;
-  }
-
-  const previousTarget = state.adjustTarget;
-  const primaryTarget = getAssociationPrimaryTarget(previousTarget);
-  const associatedTargets = getAssociatedElementTargets(primaryTarget);
-  const persistedTarget = addTargetSelectionBatch(
-    associatedTargets,
-    primaryTarget,
-    { replaceTargets: isSameTarget(primaryTarget, previousTarget) ? [] : [previousTarget] }
-  );
-  if (persistedTarget) {
-    state.adjustTarget = persistedTarget;
-  }
-  return associatedTargets.length;
+  if (!state.associationMode || !isAssociableTarget(state.adjustTarget)) return 0;
+  const associated = getAssociatedElementTargets(state.adjustTarget);
+  const persisted = addTargetSelectionBatch(associated, state.adjustTarget);
+  if (persisted) state.adjustTarget = persisted;
+  return associated.length;
 }
 
 function setAssociationMode(enabled) {
   const nextMode = Boolean(enabled);
-  if (state.associationMode === nextMode) {
-    syncAssociationModeControl();
-    return;
-  }
-
-  if (state.adjustTarget) {
-    commitAdjustChanges();
-  }
-
+  if (state.associationMode === nextMode) return syncAssociationModeControl();
+  if (state.adjustTarget) commitAdjustChanges();
   state.associationMode = nextMode;
   syncAssociationModeControl();
+  if (!state.adjustTarget) return showToast(nextMode ? "关联模式已开启" : "关联模式已关闭");
 
-  if (!state.adjustTarget) {
-    showToast(nextMode ? "关联模式已开启" : "关联模式已关闭");
-    return;
-  }
-
-  let associatedCount = 0;
-  if (nextMode) {
-    associatedCount = expandAssociationForAdjustTarget();
-  }
-
+  const count = nextMode ? expandAssociationForAdjustTarget() : 0;
   state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(getAdjustTargetElement(state.adjustTarget));
   syncAdjustPopoverFromTarget(state.adjustTarget);
   renderSelection();
   refreshHighlights();
-
-  if (nextMode && associatedCount > 1) {
-    showToast(`关联模式已开启，已关联 ${associatedCount} 个同类元素`);
-  } else {
-    showToast(nextMode ? "关联模式已开启" : "关联模式已关闭");
-  }
+  showToast(nextMode && count > 1 ? `关联模式已开启，已关联 ${count} 个同类元素` : nextMode ? "关联模式已开启" : "关联模式已关闭");
 }
 
-function toggleAssociationMode() {
-  setAssociationMode(!state.associationMode);
-}
+function toggleAssociationMode() { setAssociationMode(!state.associationMode); }
 
+// --- Selection hierarchy and live checks ---
 function compareNestedLayoutTargets(a, b) {
   if (a.target.element !== b.target.element) {
-    if (a.target.element.contains(b.target.element)) {
-      return -1;
-    }
-    if (b.target.element.contains(a.target.element)) {
-      return 1;
-    }
+    if (a.target.element.contains(b.target.element)) return -1;
+    if (b.target.element.contains(a.target.element)) return 1;
   }
-
   return b.area - a.area;
 }
 
 function findSelectedLayoutTargetForNode(node, options = {}) {
   const element = resolveElementTarget(node);
-  if (!(element instanceof Element)) {
-    return null;
-  }
-
-  const deepSelect = Boolean(options.deepSelect);
+  if (!(element instanceof Element)) return null;
   const matches = state.selectedTargets
-    .filter(isElementTarget)
-    .filter((target) => target.element === element || target.element.contains(element))
+    .filter((t) => isElementTarget(t) && (t.element === element || t.element.contains(element)))
     .map((target) => {
       const rect = mergeRects(getTargetClientRects(target));
       return rect ? { target, area: rect.width * rect.height } : null;
-    })
-    .filter(Boolean)
-    .sort(compareNestedLayoutTargets);
-
-  if (!matches.length) {
-    return null;
-  }
-
-  if (!deepSelect) {
-    return matches[0].target;
-  }
-
-  if (matches.length > 1) {
-    return matches[matches.length - 1].target;
-  }
-
-  const onlyTarget = matches[0].target;
-  if (onlyTarget.element !== element) {
-    return null;
-  }
-
-  return onlyTarget;
+    }).filter(Boolean).sort(compareNestedLayoutTargets);
+  if (!matches.length) return null;
+  if (!options.deepSelect) return matches[0].target;
+  if (matches.length > 1) return matches[matches.length - 1].target;
+  return matches[0].target.element === element ? matches[0].target : null;
 }
 
 function isToolbarElement(node) {
-  const element = node instanceof Element ? node : node?.parentElement;
-  return Boolean(element?.closest?.('[data-chat-context-picker-ui="true"], #chat-context-picker-toolbar'));
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(el?.closest?.('[data-chat-context-picker-ui="true"], #chat-context-picker-toolbar'));
 }
 
 function isSelectableElement(node) {
-  if (!(node instanceof Element)) {
-    return false;
-  }
-
-  if (isToolbarElement(node)) {
-    return false;
-  }
-
-  if (node === document.body || node === document.documentElement) {
-    return false;
-  }
-
-  return true;
+  return node instanceof Element && !isToolbarElement(node) && node !== document.body && node !== document.documentElement;
 }
 
 function hasVisibleBox(element) {
-  if (!(element instanceof Element)) {
-    return false;
-  }
-
-  const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (!(element instanceof Element)) return false;
+  const r = element.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
 }
 
 function getSelectableParent(element) {
-  let current = element?.parentElement || null;
-
-  while (current) {
-    if (isSelectableElement(current)) {
-      return current;
-    }
-    current = current.parentElement;
+  let cur = element?.parentElement || null;
+  while (cur) {
+    if (isSelectableElement(cur)) return cur;
+    cur = cur.parentElement;
   }
-
   return null;
 }
 
 function getSelectableHierarchyChildren(parent) {
-  if (!(parent instanceof Element)) {
-    return [];
-  }
-
-  return Array.from(parent.children).filter(
-    (child) => isSelectableElement(child) && hasVisibleBox(child)
-  );
+  return parent instanceof Element ? [...parent.children].filter((c) => isSelectableElement(c) && hasVisibleBox(c)) : [];
 }
 
 function rememberSelectableChild(parent, child) {
-  if (
-    !(parent instanceof Element) ||
-    !(child instanceof Element) ||
-    child.parentElement !== parent ||
-    !isSelectableElement(child)
-  ) {
-    return;
+  if (parent instanceof Element && child instanceof Element && child.parentElement === parent && isSelectableElement(child)) {
+    state.hierarchyChildMemory.set(parent, child);
   }
-
-  state.hierarchyChildMemory.set(parent, child);
 }
 
 function getDirectSelectableChildForDescendant(parent, descendant) {
-  if (!(parent instanceof Element) || !(descendant instanceof Element)) {
-    return null;
-  }
-
-  let current = descendant;
-  let directChild = null;
-
-  while (current && current !== parent) {
-    directChild = current;
-    current = current.parentElement;
-  }
-
-  if (current !== parent || !(directChild instanceof Element)) {
-    return null;
-  }
-
-  return directChild.parentElement === parent && isSelectableElement(directChild) ? directChild : null;
+  if (!(parent instanceof Element) || !(descendant instanceof Element)) return null;
+  let cur = descendant, direct = null;
+  while (cur && cur !== parent) { direct = cur; cur = cur.parentElement; }
+  return cur === parent && direct instanceof Element && direct.parentElement === parent && isSelectableElement(direct) ? direct : null;
 }
 
 function getSelectableChild(parent, context = {}) {
-  if (!(parent instanceof Element)) {
-    return null;
-  }
-
-  const directChildren = getSelectableHierarchyChildren(parent);
-  if (!directChildren.length) {
-    return null;
-  }
-
-  const rememberedChild = context.rememberedChild || state.hierarchyChildMemory.get(parent) || null;
-  if (
-    rememberedChild instanceof Element &&
-    rememberedChild.parentElement === parent &&
-    directChildren.includes(rememberedChild)
-  ) {
-    return rememberedChild;
-  }
-
-  const clientX = Number.isFinite(context.clientX) ? context.clientX : state.lastPointerClientX;
-  const clientY = Number.isFinite(context.clientY) ? context.clientY : state.lastPointerClientY;
-
-  if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
-    const stack = document.elementsFromPoint(clientX, clientY);
-    for (const element of stack) {
-      if (!(element instanceof Element) || isToolbarElement(element)) {
-        continue;
-      }
-
-      const directChild = getDirectSelectableChildForDescendant(parent, element);
-      if (directChild && directChildren.includes(directChild)) {
-        return directChild;
-      }
+  if (!(parent instanceof Element)) return null;
+  const children = getSelectableHierarchyChildren(parent);
+  if (!children.length) return null;
+  const remembered = context.rememberedChild || state.hierarchyChildMemory.get(parent) || null;
+  if (remembered instanceof Element && remembered.parentElement === parent && children.includes(remembered)) return remembered;
+  const cx = Number.isFinite(context.clientX) ? context.clientX : state.lastPointerClientX;
+  const cy = Number.isFinite(context.clientY) ? context.clientY : state.lastPointerClientY;
+  if (Number.isFinite(cx) && Number.isFinite(cy)) {
+    for (const el of document.elementsFromPoint(cx, cy)) {
+      if (!(el instanceof Element) || isToolbarElement(el)) continue;
+      const direct = getDirectSelectableChildForDescendant(parent, el);
+      if (direct && children.includes(direct)) return direct;
     }
   }
-
-  return directChildren[0] || null;
+  return children[0] || null;
 }
 
 function hasMeaningfulText(textNode) {
@@ -863,141 +403,68 @@ function hasMeaningfulText(textNode) {
 }
 
 function isLiveTarget(target) {
-  if (!target) {
-    return false;
-  }
-
-  const persistDetached =
-    typeof shouldPersistDetachedTarget === "function"
-      ? shouldPersistDetachedTarget(target)
-      : Boolean(
-          target.preserveDetached ||
-            (target.adjustPreserveSelection && (target.adjustPromptText || target.promptText || target.layoutPromptText))
-        );
-
+  if (!target) return false;
+  const persistDetached = typeof shouldPersistDetachedTarget === "function"
+    ? shouldPersistDetachedTarget(target)
+    : Boolean(target.preserveDetached || (target.adjustPreserveSelection && (target.adjustPromptText || target.promptText || target.layoutPromptText)));
+  if (persistDetached) return true;
   if (target.kind === "text") {
-    if (persistDetached) {
-      return true;
-    }
-
-    return Boolean(
-      target.node?.isConnected &&
-        target.parentElement?.isConnected &&
-        hasMeaningfulText(target.node) &&
-        isSelectableElement(target.parentElement)
-    );
+    return Boolean(target.node?.isConnected && target.parentElement?.isConnected && hasMeaningfulText(target.node) && isSelectableElement(target.parentElement));
   }
-
-  if (
-    state.hoverLock?.targetElement === target.element &&
-    state.hoverLock?.mirror?.clone instanceof Element
-  ) {
-    return true;
-  }
-
-  if (persistDetached) {
-    return true;
-  }
-
+  if (state.hoverLock?.targetElement === target.element && state.hoverLock?.mirror?.clone instanceof Element) return true;
   return Boolean(target.element?.isConnected && isSelectableElement(target.element));
 }
 
 function pruneSelectedTargets() {
   state.selectedTargets = state.selectedTargets.filter(isLiveTarget);
-
-  if (state.hoveredTarget && !isLiveTarget(state.hoveredTarget)) {
-    state.hoveredTarget = null;
-  }
-
-  if (state.hoveredSelectedTarget && !isLiveTarget(state.hoveredSelectedTarget)) {
-    state.hoveredSelectedTarget = null;
-  }
-
-  if (state.layoutInsertHint?.target && !isLiveTarget(state.layoutInsertHint.target)) {
-    state.layoutInsertHint = null;
-  }
-
-  if (state.dragSession) {
-    const draggedStillLive = isLiveTarget(state.dragSession.draggedTarget);
-    const dropStillLive = !state.dragSession.dropTarget || isLiveTarget(state.dragSession.dropTarget);
-    if (!draggedStillLive || !dropStillLive) {
-      cleanupDragSessionArtifacts(state.dragSession);
-      state.dragSession = null;
-    }
+  if (state.hoveredTarget && !isLiveTarget(state.hoveredTarget)) state.hoveredTarget = null;
+  if (state.hoveredSelectedTarget && !isLiveTarget(state.hoveredSelectedTarget)) state.hoveredSelectedTarget = null;
+  if (state.layoutInsertHint?.target && !isLiveTarget(state.layoutInsertHint.target)) state.layoutInsertHint = null;
+  if (state.dragSession && (!isLiveTarget(state.dragSession.draggedTarget) || (state.dragSession.dropTarget && !isLiveTarget(state.dragSession.dropTarget)))) {
+    cleanupDragSessionArtifacts(state.dragSession);
+    state.dragSession = null;
   }
 }
 
+// --- Overlay drawing & positioning ---
 function inflateRect(rect, amount) {
-  return {
-    left: rect.left - amount,
-    top: rect.top - amount,
-    width: rect.width + amount * 2,
-    height: rect.height + amount * 2
-  };
+  return { left: rect.left - amount, top: rect.top - amount, width: rect.width + amount * 2, height: rect.height + amount * 2 };
 }
 
-function drawHighlight(target, variant) {
+function drawHighlight(target, variant, container = state.overlayLayer) {
   const rects = getTargetClientRects(target);
-  if (!rects.length) {
-    return;
-  }
-
+  if (!rects.length) return;
   if (variant === "selected" && state.selectionMode === "layout" && isElementTarget(target)) {
     const rect = mergeRects(rects);
-    if (!rect) {
-      return;
-    }
-
-    const inflated = inflateRect(rect, 1);
-    const isHoveredSelected =
-      state.active &&
-      !state.dragSession &&
-      isSameTarget(state.hoveredSelectedTarget, target);
+    if (!rect) return;
+    const inf = inflateRect(rect, 1);
+    const active = state.active && !state.dragSession && isSameTarget(state.hoveredSelectedTarget, target);
     const overlay = document.createElement("div");
-    overlay.className = isHoveredSelected
-      ? "chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout chat-context-picker-overlay-selected-layout-active"
-      : "chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout";
-    overlay.style.left = `${inflated.left}px`;
-    overlay.style.top = `${inflated.top}px`;
-    overlay.style.width = `${inflated.width}px`;
-    overlay.style.height = `${inflated.height}px`;
-    overlay.style.borderRadius = "0";
-
-    for (const position of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+    overlay.className = `chat-context-picker-overlay-rect chat-context-picker-overlay-selected chat-context-picker-overlay-selected-layout${active ? " chat-context-picker-overlay-selected-layout-active" : ""}`;
+    Object.assign(overlay.style, { left: `${inf.left}px`, top: `${inf.top}px`, width: `${inf.width}px`, height: `${inf.height}px`, borderRadius: "0" });
+    for (const pos of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
       const corner = document.createElement("div");
-      corner.className = `chat-context-picker-overlay-corner chat-context-picker-overlay-corner-${position}`;
+      corner.className = `chat-context-picker-overlay-corner chat-context-picker-overlay-corner-${pos}`;
       overlay.appendChild(corner);
     }
-
-    state.overlayLayer.appendChild(overlay);
+    container.appendChild(overlay);
     return;
   }
 
-  const element = getTargetElement(target);
-  const styles = window.getComputedStyle(element);
-  const borderRadius = target.kind === "text" ? "10px" : styles.borderRadius || "12px";
-
+  const borderRadius = target.kind === "text" ? "10px" : window.getComputedStyle(getTargetElement(target)).borderRadius || "12px";
   for (const rect of rects) {
-    const inflated = inflateRect(rect, 2);
+    const inf = inflateRect(rect, 2);
     const overlay = document.createElement("div");
     overlay.className = `chat-context-picker-overlay-rect chat-context-picker-overlay-${variant}`;
-    overlay.style.left = `${inflated.left}px`;
-    overlay.style.top = `${inflated.top}px`;
-    overlay.style.width = `${inflated.width}px`;
-    overlay.style.height = `${inflated.height}px`;
-    overlay.style.borderRadius = borderRadius;
-    state.overlayLayer.appendChild(overlay);
+    Object.assign(overlay.style, { left: `${inf.left}px`, top: `${inf.top}px`, width: `${inf.width}px`, height: `${inf.height}px`, borderRadius });
+    container.appendChild(overlay);
   }
 }
 
-function drawPromptBadge(target, index) {
+function drawPromptBadge(target, index, container = state.overlayLayer) {
   const rect = mergeRects(getTargetClientRects(target).map(getRectViewportIntersection).filter(Boolean));
-  if (!rect) {
-    return;
-  }
-
-  const badgePosition = getPromptBadgePosition(rect);
-
+  if (!rect) return;
+  const pos = getPromptBadgePosition(rect);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "chat-context-picker-overlay-edit-badge";
@@ -1005,340 +472,94 @@ function drawPromptBadge(target, index) {
   button.setAttribute("aria-label", `编辑目标 ${index + 1}`);
   button.setAttribute("title", `编辑目标 ${index + 1}`);
   button.textContent = String(index + 1);
-  button.style.left = `${badgePosition.left}px`;
-  button.style.top = `${badgePosition.top}px`;
+  Object.assign(button.style, { left: `${pos.left}px`, top: `${pos.top}px` });
 
-  const bringBadgeToFront = () => {
-    if (button.parentElement === state.overlayLayer) {
-      state.overlayLayer.appendChild(button);
-    }
-  };
-
-  button.addEventListener("pointerenter", bringBadgeToFront);
-  button.addEventListener("focus", bringBadgeToFront);
-
-  button.addEventListener("pointerdown", (event) => {
-    event.stopPropagation();
-    bringBadgeToFront();
-  });
-
-  const openBadgeEditor = (event) => {
+  const bringToFront = () => { if (button.parentElement === state.overlayLayer) state.overlayLayer.appendChild(button); };
+  button.addEventListener("pointerenter", bringToFront);
+  button.addEventListener("focus", bringToFront);
+  button.addEventListener("pointerdown", (event) => { event.stopPropagation(); bringToFront(); });
+  const openEditor = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (state.selectionMode === "adjust") {
-      openAdjustPopover(target, button.getBoundingClientRect());
-    } else {
-      openPromptPopover(target, button.getBoundingClientRect());
-    }
+    (state.selectionMode === "adjust" ? openAdjustPopover : openPromptPopover)(target, button.getBoundingClientRect());
   };
-
-  button.addEventListener("pointerup", openBadgeEditor);
-  button.addEventListener("click", openBadgeEditor);
-
-  state.overlayLayer.appendChild(button);
+  button.addEventListener("pointerup", openEditor);
+  button.addEventListener("click", openEditor);
+  container.appendChild(button);
 }
 
 function getRectViewportIntersection(rect) {
-  const viewportRect = {
-    left: 0,
-    top: 0,
-    right: window.innerWidth,
-    bottom: window.innerHeight
-  };
-  const left = Math.max(rect.left, viewportRect.left);
-  const right = Math.min(rect.right, viewportRect.right);
-  const top = Math.max(rect.top, viewportRect.top);
-  const bottom = Math.min(rect.bottom, viewportRect.bottom);
-
-  if (right <= left || bottom <= top) {
-    return null;
-  }
-
-  return {
-    left,
-    top,
-    right,
-    bottom,
-    width: right - left,
-    height: bottom - top,
-    x: left,
-    y: top
-  };
+  const left = Math.max(rect.left, 0), right = Math.min(rect.right, window.innerWidth);
+  const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, window.innerHeight);
+  return right > left && bottom > top ? { left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top } : null;
 }
 
 function getPromptBadgePosition(rect) {
-  const badgeSize = 28;
-  const badgeHalf = badgeSize / 2;
-  const viewportPadding = 12;
-  const cornerOffset = 8;
-  const sideOffset = 10;
-  const minLeft = viewportPadding;
-  const maxLeft = Math.max(viewportPadding, window.innerWidth - badgeSize - viewportPadding);
-  const minTop = viewportPadding;
-  const maxTop = Math.max(viewportPadding, window.innerHeight - badgeSize - viewportPadding);
-  const clampHorizontal = (value) => Math.max(minLeft, Math.min(value, maxLeft));
-  const clampVertical = (value) => Math.max(minTop, Math.min(value, maxTop));
-  const verticalCenter = rect.top + (rect.height - badgeSize) / 2;
-  const horizontalCenter = rect.left + (rect.width - badgeSize) / 2;
-  const rightAligned = rect.right + cornerOffset - badgeHalf;
-  const leftAligned = rect.left - cornerOffset - badgeHalf;
-  const topAligned = rect.top - cornerOffset - badgeHalf;
-  const bottomAligned = rect.bottom + cornerOffset - badgeHalf;
-  const rightSide = rect.right + sideOffset - badgeHalf;
-  const leftSide = rect.left - sideOffset - badgeHalf;
-  const topSide = rect.top - sideOffset - badgeHalf;
-  const bottomSide = rect.bottom + sideOffset - badgeHalf;
-  const candidateSeeds = [
-    {
-      name: "right-top",
-      left: rightAligned,
-      top: topAligned
-    },
-    {
-      name: "right-center",
-      left: rightSide,
-      top: verticalCenter
-    },
-    {
-      name: "right-bottom",
-      left: rightAligned,
-      top: bottomAligned
-    },
-    {
-      name: "left-top",
-      left: leftAligned,
-      top: topAligned
-    },
-    {
-      name: "left-center",
-      left: leftSide,
-      top: verticalCenter
-    },
-    {
-      name: "left-bottom",
-      left: leftAligned,
-      top: bottomAligned
-    },
-    {
-      name: "top-left",
-      left: leftAligned,
-      top: topAligned
-    },
-    {
-      name: "top-center",
-      left: horizontalCenter,
-      top: topSide
-    },
-    {
-      name: "top-right",
-      left: rightAligned,
-      top: topAligned
-    },
-    {
-      name: "bottom-left",
-      left: leftAligned,
-      top: bottomAligned
-    },
-    {
-      name: "bottom-center",
-      left: horizontalCenter,
-      top: bottomSide
-    },
-    {
-      name: "bottom-right",
-      left: rightAligned,
-      top: bottomAligned
-    }
-  ];
-
-  const candidates = candidateSeeds.map((candidate) => {
-    const overflowX =
-      Math.max(0, minLeft - candidate.left) +
-      Math.max(0, candidate.left - maxLeft);
-    const overflowY =
-      Math.max(0, minTop - candidate.top) +
-      Math.max(0, candidate.top - maxTop);
-    const left = clampHorizontal(candidate.left);
-    const top = clampVertical(candidate.top);
-    const distance = Math.abs(left - candidate.left) + Math.abs(top - candidate.top);
-
-    return {
-      ...candidate,
-      left,
-      top,
-      overflow: overflowX + overflowY,
-      distance
-    };
-  });
-
-  candidates.sort((first, second) => {
-    if (first.overflow !== second.overflow) {
-      return first.overflow - second.overflow;
-    }
-    if (first.distance !== second.distance) {
-      return first.distance - second.distance;
-    }
-    return 0;
-  });
-
-  return candidates[0]
-    ? {
-        left: candidates[0].left,
-        top: candidates[0].top
-      }
-    : {
-        left: clampHorizontal(rightAligned),
-        top: clampVertical(topAligned)
-      };
+  const size = 28, half = 14, pad = 12;
+  const maxL = Math.max(pad, window.innerWidth - size - pad);
+  const maxT = Math.max(pad, window.innerHeight - size - pad);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+  const vC = rect.top + (rect.height - size) / 2, hC = rect.left + (rect.width - size) / 2;
+  const rA = rect.right + 8 - half, lA = rect.left - 8 - half, tA = rect.top - 8 - half, bA = rect.bottom + 8 - half;
+  const seeds = [
+    [rA, tA], [rect.right + 10 - half, vC], [rA, bA],
+    [lA, tA], [rect.left - 10 - half, vC], [lA, bA],
+    [lA, tA], [hC, rect.top - 10 - half], [rA, tA],
+    [lA, bA], [hC, rect.bottom + 10 - half], [rA, bA]
+  ].map(([rawL, rawT]) => {
+    const left = clamp(rawL, pad, maxL), top = clamp(rawT, pad, maxT);
+    const overflow = Math.max(0, pad - rawL) + Math.max(0, rawL - maxL) + Math.max(0, pad - rawT) + Math.max(0, rawT - maxT);
+    return { left, top, overflow, distance: Math.abs(left - rawL) + Math.abs(top - rawT) };
+  }).sort((a, b) => a.overflow - b.overflow || a.distance - b.distance);
+  return seeds[0] ? { left: seeds[0].left, top: seeds[0].top } : { left: clamp(rA, pad, maxL), top: clamp(tA, pad, maxT) };
 }
 
-function getRectOverlapArea(firstRect, secondRect) {
-  if (!firstRect || !secondRect) {
-    return 0;
-  }
-
-  const left = Math.max(firstRect.left, secondRect.left);
-  const right = Math.min(firstRect.right, secondRect.right);
-  const top = Math.max(firstRect.top, secondRect.top);
-  const bottom = Math.min(firstRect.bottom, secondRect.bottom);
-  if (right <= left || bottom <= top) {
-    return 0;
-  }
-  return (right - left) * (bottom - top);
+function getRectOverlapArea(a, b) {
+  if (!a || !b) return 0;
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
 }
 
 function getNonOverlappingPopoverPosition(targetRect, popoverWidth, popoverHeight, options = {}) {
-  const viewportPadding = options.viewportPadding ?? 16;
-  const anchorGap = options.anchorGap ?? 12;
+  const pad = options.viewportPadding ?? 16;
+  const gap = options.anchorGap ?? 12;
   const desiredTop = options.desiredTop ?? targetRect.top;
   const desiredLeft = options.desiredLeft ?? targetRect.left;
-  const minLeft = viewportPadding;
-  const maxLeft = Math.max(viewportPadding, window.innerWidth - popoverWidth - viewportPadding);
-  const minTop = viewportPadding;
-  const maxTop = Math.max(viewportPadding, window.innerHeight - popoverHeight - viewportPadding);
-  const clampHorizontal = (value) => Math.max(minLeft, Math.min(value, maxLeft));
-  const clampVertical = (value) => Math.max(minTop, Math.min(value, maxTop));
-  const verticalCenter = targetRect.top + (targetRect.height - popoverHeight) / 2;
-  const horizontalCenter = targetRect.left + (targetRect.width - popoverWidth) / 2;
-  const candidateSeeds = [
-    {
-      side: "right",
-      left: targetRect.right + anchorGap,
-      top: desiredTop,
-      availableMain: window.innerWidth - viewportPadding - targetRect.right - anchorGap
-    },
-    {
-      side: "right",
-      left: targetRect.right + anchorGap,
-      top: verticalCenter,
-      availableMain: window.innerWidth - viewportPadding - targetRect.right - anchorGap
-    },
-    {
-      side: "right",
-      left: targetRect.right + anchorGap,
-      top: targetRect.bottom - popoverHeight,
-      availableMain: window.innerWidth - viewportPadding - targetRect.right - anchorGap
-    },
-    {
-      side: "left",
-      left: targetRect.left - popoverWidth - anchorGap,
-      top: desiredTop,
-      availableMain: targetRect.left - viewportPadding - anchorGap
-    },
-    {
-      side: "left",
-      left: targetRect.left - popoverWidth - anchorGap,
-      top: verticalCenter,
-      availableMain: targetRect.left - viewportPadding - anchorGap
-    },
-    {
-      side: "left",
-      left: targetRect.left - popoverWidth - anchorGap,
-      top: targetRect.bottom - popoverHeight,
-      availableMain: targetRect.left - viewportPadding - anchorGap
-    },
-    {
-      side: "bottom",
-      left: desiredLeft,
-      top: targetRect.bottom + anchorGap,
-      availableMain: window.innerHeight - viewportPadding - targetRect.bottom - anchorGap
-    },
-    {
-      side: "bottom",
-      left: horizontalCenter,
-      top: targetRect.bottom + anchorGap,
-      availableMain: window.innerHeight - viewportPadding - targetRect.bottom - anchorGap
-    },
-    {
-      side: "bottom",
-      left: targetRect.right - popoverWidth,
-      top: targetRect.bottom + anchorGap,
-      availableMain: window.innerHeight - viewportPadding - targetRect.bottom - anchorGap
-    },
-    {
-      side: "top",
-      left: desiredLeft,
-      top: targetRect.top - popoverHeight - anchorGap,
-      availableMain: targetRect.top - viewportPadding - anchorGap
-    },
-    {
-      side: "top",
-      left: horizontalCenter,
-      top: targetRect.top - popoverHeight - anchorGap,
-      availableMain: targetRect.top - viewportPadding - anchorGap
-    },
-    {
-      side: "top",
-      left: targetRect.right - popoverWidth,
-      top: targetRect.top - popoverHeight - anchorGap,
-      availableMain: targetRect.top - viewportPadding - anchorGap
-    }
+  const maxL = Math.max(pad, window.innerWidth - popoverWidth - pad);
+  const maxT = Math.max(pad, window.innerHeight - popoverHeight - pad);
+  const clampL = (v) => Math.max(pad, Math.min(v, maxL));
+  const clampT = (v) => Math.max(pad, Math.min(v, maxT));
+  const vC = targetRect.top + (targetRect.height - popoverHeight) / 2;
+  const hC = targetRect.left + (targetRect.width - popoverWidth) / 2;
+  const availR = window.innerWidth - pad - targetRect.right - gap;
+  const availL = targetRect.left - pad - gap;
+  const availB = window.innerHeight - pad - targetRect.bottom - gap;
+  const availT = targetRect.top - pad - gap;
+
+  const sideSpecs = [
+    ["right", targetRect.right + gap, [desiredTop, vC, targetRect.bottom - popoverHeight], availR, popoverWidth],
+    ["left", targetRect.left - popoverWidth - gap, [desiredTop, vC, targetRect.bottom - popoverHeight], availL, popoverWidth],
+    ["bottom", targetRect.bottom + gap, [desiredLeft, hC, targetRect.right - popoverWidth], availB, popoverHeight],
+    ["top", targetRect.top - popoverHeight - gap, [desiredLeft, hC, targetRect.right - popoverWidth], availT, popoverHeight]
   ];
-
-  const candidates = candidateSeeds.map((candidate) => {
-    const left = clampHorizontal(candidate.left);
-    const top = clampVertical(candidate.top);
-    const overlap = getRectOverlapArea(targetRect, {
-      left,
-      top,
-      right: left + popoverWidth,
-      bottom: top + popoverHeight
-    });
-    return {
-      ...candidate,
-      left,
-      top,
-      overlap,
-      fitsPrimary: candidate.availableMain >= (candidate.side === "left" || candidate.side === "right" ? popoverWidth : popoverHeight)
-    };
-  });
-
-  candidates.sort((first, second) => {
-    if (first.overlap !== second.overlap) {
-      return first.overlap - second.overlap;
+  const candidates = [];
+  for (const [side, mainPos, crossPositions, availableMain, requiredMain] of sideSpecs) {
+    const isH = side === "left" || side === "right";
+    for (const crossPos of crossPositions) {
+      const left = clampL(isH ? mainPos : crossPos);
+      const top = clampT(isH ? crossPos : mainPos);
+      const overlap = getRectOverlapArea(targetRect, { left, top, right: left + popoverWidth, bottom: top + popoverHeight });
+      candidates.push({ side, left, top, overlap, availableMain, fitsPrimary: availableMain >= requiredMain });
     }
-    if (first.fitsPrimary !== second.fitsPrimary) {
-      return first.fitsPrimary ? -1 : 1;
-    }
-    return second.availableMain - first.availableMain;
-  });
-
-  return candidates[0] || {
-    left: clampHorizontal(desiredLeft),
-    top: clampVertical(desiredTop),
-    side: "floating",
-    overlap: 0,
-    availableMain: 0,
-    fitsPrimary: false
-  };
+  }
+  candidates.sort((a, b) => a.overlap - b.overlap || (a.fitsPrimary === b.fitsPrimary ? b.availableMain - a.availableMain : a.fitsPrimary ? -1 : 1));
+  return candidates[0] || { left: clampL(desiredLeft), top: clampT(desiredTop), side: "floating", overlap: 0, availableMain: 0, fitsPrimary: false };
 }
 
-function drawLayoutHandle(target, index) {
+function drawLayoutHandle(target, index, container = state.overlayLayer) {
   const rect = mergeRects(getTargetClientRects(target));
-  if (!rect) {
-    return;
-  }
-
+  if (!rect) return;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "chat-context-picker-overlay-layout-handle";
@@ -1346,291 +567,145 @@ function drawLayoutHandle(target, index) {
   button.dataset.index = String(index);
   button.setAttribute("aria-label", "拖拽移动位置");
   button.setAttribute("title", "拖拽移动位置");
-  button.style.left = `${rect.left + rect.width / 2}px`;
-  button.style.top = `${rect.top + rect.height / 2}px`;
-
+  Object.assign(button.style, { left: `${rect.left + rect.width / 2}px`, top: `${rect.top + rect.height / 2}px` });
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     startLayoutDrag(index, event, "selected-only");
   });
-
-  state.overlayLayer.appendChild(button);
+  container.appendChild(button);
 }
 
+// --- Layout insert/duplicate & item spacing overlays ---
 function getLayoutInsertHintConfig(target) {
-  if (!isElementTarget(target)) {
-    return null;
-  }
-
+  if (!isElementTarget(target)) return null;
   const element = getTargetElement(target);
-  // Duplicate exactly what the user selected instead of promoting to an ancestor layout item.
   const parent = element?.parentElement || null;
-  const anchorElement = element;
-  if (
-    !(element instanceof Element) ||
-    !(anchorElement instanceof Element) ||
-    !(parent instanceof Element) ||
-    parent === document.body ||
-    parent === document.documentElement ||
-    !isSelectableElement(parent)
-  ) {
-    return null;
-  }
-
+  if (!(element instanceof Element) || !(parent instanceof Element) || parent === document.body || parent === document.documentElement || !isSelectableElement(parent)) return null;
   const axis = getLayoutAxisForContainer(parent);
-  return {
-    element,
-    anchorElement,
-    parent,
-    axis,
-    edges: axis === "x" ? ["left", "right"] : ["top", "bottom"]
-  };
+  return { element, anchorElement: element, parent, axis, edges: axis === "x" ? ["left", "right"] : ["top", "bottom"] };
 }
 
 function getDistanceToRectEdge(rect, edge, clientX, clientY, threshold) {
-  if (!rect) {
-    return Number.POSITIVE_INFINITY;
-  }
-
+  if (!rect) return Infinity;
   if (edge === "left" || edge === "right") {
-    if (clientY < rect.top - threshold || clientY > rect.bottom + threshold) {
-      return Number.POSITIVE_INFINITY;
-    }
-    return Math.abs(clientX - (edge === "left" ? rect.left : rect.right));
+    return clientY < rect.top - threshold || clientY > rect.bottom + threshold ? Infinity : Math.abs(clientX - rect[edge]);
   }
-
-  if (clientX < rect.left - threshold || clientX > rect.right + threshold) {
-    return Number.POSITIVE_INFINITY;
-  }
-  return Math.abs(clientY - (edge === "top" ? rect.top : rect.bottom));
+  return clientX < rect.left - threshold || clientX > rect.right + threshold ? Infinity : Math.abs(clientY - rect[edge]);
 }
 
 function getLayoutInsertHintForPointer(target, clientX, clientY) {
   const config = getLayoutInsertHintConfig(target);
   const rect = mergeRects(getTargetClientRects(target));
   const threshold = 14;
-  if (
-    !config ||
-    !rect ||
-    clientX < rect.left - threshold ||
-    clientX > rect.right + threshold ||
-    clientY < rect.top - threshold ||
-    clientY > rect.bottom + threshold
-  ) {
-    return null;
-  }
-
-  let matchedEdge = null;
-  let matchedDistance = Number.POSITIVE_INFINITY;
+  if (!config || !rect || clientX < rect.left - threshold || clientX > rect.right + threshold || clientY < rect.top - threshold || clientY > rect.bottom + threshold) return null;
+  let matchedEdge = null, matchedDist = Infinity;
   for (const edge of config.edges) {
-    const distance = getDistanceToRectEdge(rect, edge, clientX, clientY, threshold);
-    if (distance <= threshold && distance < matchedDistance) {
-      matchedEdge = edge;
-      matchedDistance = distance;
-    }
+    const d = getDistanceToRectEdge(rect, edge, clientX, clientY, threshold);
+    if (d <= threshold && d < matchedDist) { matchedEdge = edge; matchedDist = d; }
   }
-
-  if (!matchedEdge) {
-    return null;
-  }
-
-  return {
-    target: findSelectedTarget(target) || target,
-    edge: matchedEdge
-  };
+  return matchedEdge ? { target: findSelectedTarget(target) || target, edge: matchedEdge } : null;
 }
 
 function setLayoutInsertHint(nextHint) {
-  const normalizedHint =
-    nextHint?.target && nextHint?.edge
-      ? {
-          target: findSelectedTarget(nextHint.target) || nextHint.target,
-          edge: nextHint.edge
-        }
-      : null;
-
-  const sameHint =
-    (!normalizedHint && !state.layoutInsertHint) ||
-    (normalizedHint &&
-      state.layoutInsertHint &&
-      normalizedHint.edge === state.layoutInsertHint.edge &&
-      isSameTarget(normalizedHint.target, state.layoutInsertHint.target));
-
-  if (sameHint) {
-    return;
-  }
-
-  state.layoutInsertHint = normalizedHint;
+  const norm = nextHint?.target && nextHint?.edge ? { target: findSelectedTarget(nextHint.target) || nextHint.target, edge: nextHint.edge } : null;
+  const same = (!norm && !state.layoutInsertHint) || (norm && state.layoutInsertHint && norm.edge === state.layoutInsertHint.edge && isSameTarget(norm.target, state.layoutInsertHint.target));
+  if (same) return;
+  state.layoutInsertHint = norm;
   refreshHighlights();
 }
 
-function getLayoutInsertEdgeLabel(edge) {
-  if (edge === "left") {
-    return "左侧";
-  }
-  if (edge === "right") {
-    return "右侧";
-  }
-  if (edge === "top") {
-    return "上方";
-  }
-  return "下方";
-}
+const LAYOUT_EDGE_LABELS = { left: "左侧", right: "右侧", top: "上方", bottom: "下方" };
+function getLayoutInsertEdgeLabel(edge) { return LAYOUT_EDGE_LABELS[edge] || "下方"; }
 
 function getLayoutInsertButtonPosition(rect, edge) {
-  if (edge === "left") {
-    return { left: rect.left, top: rect.top + rect.height / 2 };
-  }
-  if (edge === "right") {
-    return { left: rect.right, top: rect.top + rect.height / 2 };
-  }
-  if (edge === "top") {
-    return { left: rect.left + rect.width / 2, top: rect.top };
-  }
-  return { left: rect.left + rect.width / 2, top: rect.bottom };
+  if (edge === "left" || edge === "right") return { left: rect[edge], top: rect.top + rect.height / 2 };
+  return { left: rect.left + rect.width / 2, top: edge === "top" ? rect.top : rect.bottom };
 }
 
 function buildDuplicateLayoutPrompt(element, parent, edge) {
-  const copyIdentity = `副本 ${state.layoutOperationSequence + 1}（由操作 ${state.layoutOperationSequence + 1} 创建）`;
-  return `复制以下原件，创建${copyIdentity}：\n- 原件：${describeLayoutIdentity(element)}\n- 初始容器：${describeLayoutIdentity(parent)}\n- 初始位置：原件${edge === "left" || edge === "top" ? "之前" : "之后"}。后续提到该副本时，操作这个新元素，不要再次复制原件。`;
+  const id = `副本 ${state.layoutOperationSequence + 1}（由操作 ${state.layoutOperationSequence + 1} 创建）`;
+  return `复制以下原件，创建${id}：\n- 原件：${describeLayoutIdentity(element)}\n- 初始容器：${describeLayoutIdentity(parent)}\n- 初始位置：原件${edge === "left" || edge === "top" ? "之前" : "之后"}。后续提到该副本时，操作这个新元素，不要再次复制原件。`;
 }
 
 function duplicateLayoutTarget(target, edge) {
   const persistedTarget = findSelectedTarget(target) || target;
   const config = getLayoutInsertHintConfig(persistedTarget);
-  if (!config || !config.edges.includes(edge)) {
-    showToast("当前这个元素暂时不能在这个方向复制");
-    return;
-  }
+  if (!config || !config.edges.includes(edge)) return showToast("当前这个元素暂时不能在这个方向复制");
+  const sourceEl = config.anchorElement;
+  const clone = sourceEl.cloneNode(true);
+  if (!(clone instanceof Element)) return showToast("复制失败");
 
-  const sourceElement = config.anchorElement;
-  const referenceNode = edge === "left" || edge === "top" ? sourceElement : sourceElement.nextSibling;
-  const clone = sourceElement.cloneNode(true);
-  if (!(clone instanceof Element)) {
-    showToast("复制失败");
-    return;
-  }
-
-  const previousSelectionSnapshot = snapshotSelection();
-  const instruction = buildDuplicateLayoutPrompt(sourceElement, config.parent, edge);
-  config.parent.insertBefore(clone, referenceNode);
+  const prevSnap = snapshotSelection();
+  const instruction = buildDuplicateLayoutPrompt(sourceEl, config.parent, edge);
+  config.parent.insertBefore(clone, edge === "left" || edge === "top" ? sourceEl : sourceEl.nextSibling);
   const cloneTarget = createElementTarget(clone);
   state.selectedTargets.push(cloneTarget);
   state.layoutCopies.set(clone, `副本 ${state.layoutOperationSequence + 1}（由操作 ${state.layoutOperationSequence + 1} 创建）`);
   applyLayoutInteractionPrompts(persistedTarget, { operation: "duplicate", targetElement: clone }, instruction);
-
   state.hoveredTarget = null;
   state.hoveredSelectedTarget = cloneTarget;
   state.layoutInsertHint = null;
-
-  pushHistoryEntry({
-    type: "dom-remove",
-    element: clone,
-    selectionSnapshot: previousSelectionSnapshot
-  });
-
+  pushHistoryEntry({ type: "dom-remove", element: clone, selectionSnapshot: prevSnap });
   renderSelection();
   refreshHighlights();
   showToast(`已在${getLayoutInsertEdgeLabel(edge)}复制一个元素`);
 }
 
-function drawLayoutInsertButton(target, edge) {
+function drawLayoutInsertButton(target, edge, container = state.overlayLayer) {
   const config = getLayoutInsertHintConfig(target);
   const rect = mergeRects(getTargetClientRects(target));
-  if (!config || !rect || !config.edges.includes(edge)) {
-    return;
-  }
-
-  const position = getLayoutInsertButtonPosition(rect, edge);
+  if (!config || !rect || !config.edges.includes(edge)) return;
+  const pos = getLayoutInsertButtonPosition(rect, edge);
+  const label = `在${getLayoutInsertEdgeLabel(edge)}复制一个元素`;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "chat-context-picker-overlay-layout-insert";
   button.dataset.chatContextPickerUi = "true";
   button.dataset.edge = edge;
-  button.setAttribute("aria-label", `在${getLayoutInsertEdgeLabel(edge)}复制一个元素`);
-  button.setAttribute("title", `在${getLayoutInsertEdgeLabel(edge)}复制一个元素`);
-  button.style.left = `${position.left}px`;
-  button.style.top = `${position.top}px`;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
+  Object.assign(button.style, { left: `${pos.left}px`, top: `${pos.top}px` });
   button.innerHTML = icon("plus");
-
-  button.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-  });
-
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    duplicateLayoutTarget(target, edge);
-  });
-
-  state.overlayLayer.appendChild(button);
+  button.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); });
+  button.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); duplicateLayoutTarget(target, edge); });
+  container.appendChild(button);
 }
 
-function drawDraggingHandle(clientX, clientY) {
-  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
-    return;
-  }
-
+function drawDraggingHandle(clientX, clientY, container = state.overlayLayer) {
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
   const handle = document.createElement("div");
-  handle.className =
-    "chat-context-picker-overlay-layout-handle chat-context-picker-overlay-layout-handle-dragging";
+  handle.className = "chat-context-picker-overlay-layout-handle chat-context-picker-overlay-layout-handle-dragging";
   handle.dataset.chatContextPickerUi = "true";
-  handle.style.left = `${clientX}px`;
-  handle.style.top = `${clientY}px`;
-  state.overlayLayer.appendChild(handle);
+  Object.assign(handle.style, { left: `${clientX}px`, top: `${clientY}px` });
+  container.appendChild(handle);
 }
 
-function drawAdjustItemSpacingOverlays(target) {
-  if (
-    !target ||
-    !state.adjustItemSpacingsExpanded ||
-    typeof measureContainerItemSpacings !== "function" ||
-    typeof getAdjustTargetElement !== "function"
-  ) {
-    return;
-  }
-
-  const element = getAdjustTargetElement(target);
-  if (!(element instanceof Element) || !element.isConnected) {
-    return;
-  }
-
-  const info = measureContainerItemSpacings(element);
-  if (!info.pairs.length) {
-    return;
-  }
-
+function drawAdjustItemSpacingOverlays(target, container = state.overlayLayer) {
+  if (!target || !state.adjustItemSpacingsExpanded || typeof measureContainerItemSpacings !== "function" || typeof getAdjustTargetElement !== "function") return;
+  const el = getAdjustTargetElement(target);
+  if (!(el instanceof Element) || !el.isConnected) return;
+  const info = measureContainerItemSpacings(el);
+  if (!info.pairs.length) return;
+  const isVert = info.axis === "vertical";
   info.pairs.forEach((pair) => {
-    const isActive = state.adjustHoveredSpacingPairIndex === pair.index;
-    const rect = pair.bandRect;
-    if (!rect) {
-      return;
-    }
-
-    const isVertical = info.axis === "vertical";
-    const bandLeft = isVertical ? rect.left : rect.width > 0 ? rect.left : rect.left - 1;
-    const bandTop = isVertical ? (rect.height > 0 ? rect.top : rect.top - 1) : rect.top;
-    const bandWidth = isVertical ? Math.max(rect.width, 2) : Math.max(rect.width, 2);
-    const bandHeight = isVertical ? Math.max(rect.height, 2) : Math.max(rect.height, 2);
-
+    const r = pair.bandRect;
+    if (!r) return;
+    const active = state.adjustHoveredSpacingPairIndex === pair.index;
+    const left = isVert ? r.left : (r.width > 0 ? r.left : r.left - 1);
+    const top = isVert ? (r.height > 0 ? r.top : r.top - 1) : r.top;
+    const width = Math.max(r.width, 2), height = Math.max(r.height, 2);
     const band = document.createElement("div");
     band.className = "chat-context-picker-overlay-spacing-band";
-    band.dataset.active = isActive ? "true" : "false";
-    band.style.left = `${bandLeft}px`;
-    band.style.top = `${bandTop}px`;
-    band.style.width = `${bandWidth}px`;
-    band.style.height = `${bandHeight}px`;
-    state.overlayLayer.appendChild(band);
-
-    if (isActive) {
+    band.dataset.active = active ? "true" : "false";
+    Object.assign(band.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    container.appendChild(band);
+    if (active) {
       const pill = document.createElement("div");
       pill.className = "chat-context-picker-overlay-spacing-pill";
       pill.textContent = `${pair.index + 1}↔${pair.index + 2} · ${pair.distance}px`;
-      pill.style.left = `${bandLeft + bandWidth / 2}px`;
-      pill.style.top = `${bandTop + bandHeight / 2}px`;
-      state.overlayLayer.appendChild(pill);
+      Object.assign(pill.style, { left: `${left + width / 2}px`, top: `${top + height / 2}px` });
+      container.appendChild(pill);
     }
   });
 }
@@ -1638,68 +713,42 @@ function drawAdjustItemSpacingOverlays(target) {
 function refreshHighlights() {
   ensureOverlayLayer();
   pruneSelectedTargets();
-  state.overlayLayer.replaceChildren();
-
   if (!state.highlightsVisible) {
+    state.overlayLayer.replaceChildren();
     return;
   }
 
+  // Batch all overlay DOM writes via DocumentFragment to minimize reflows.
+  const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : state.overlayLayer;
+  if (frag === state.overlayLayer) state.overlayLayer.replaceChildren();
+
   for (const [index, target] of state.selectedTargets.entries()) {
-    const isDropTarget = isSameTarget(state.dragSession?.dropTarget, target);
-    const isDraggedTarget = isSameTarget(state.dragSession?.draggedTarget, target);
-    const variant = isDropTarget ? "drop-target" : isDraggedTarget ? "dragging" : "selected";
-    if (!shouldSuppressAdjustTargetHighlightForTarget(target)) {
-      drawHighlight(target, variant);
-    }
-
-    if (state.selectionMode === "select" || state.selectionMode === "adjust") {
-      drawPromptBadge(target, index);
-    }
+    const variant = isSameTarget(state.dragSession?.dropTarget, target) ? "drop-target" : isSameTarget(state.dragSession?.draggedTarget, target) ? "dragging" : "selected";
+    if (!shouldSuppressAdjustTargetHighlightForTarget(target)) drawHighlight(target, variant, frag);
+    if (state.selectionMode === "select" || state.selectionMode === "adjust") drawPromptBadge(target, index, frag);
   }
-
-  if (state.active && state.hoveredTarget && !hasSelectedTarget(state.hoveredTarget)) {
-    drawHighlight(state.hoveredTarget, "hover");
-  }
-
-  if (state.selectionMode === "adjust" && state.adjustTarget && state.adjustPopover?.dataset.open === "true") {
-    drawAdjustItemSpacingOverlays(state.adjustTarget);
-  }
-
+  if (state.active && state.hoveredTarget && !hasSelectedTarget(state.hoveredTarget)) drawHighlight(state.hoveredTarget, "hover", frag);
+  if (state.selectionMode === "adjust" && state.adjustTarget && state.adjustPopover?.dataset.open === "true") drawAdjustItemSpacingOverlays(state.adjustTarget, frag);
   if (state.selectionMode === "layout") {
-    state.selectedTargets.forEach((target, index) => {
-      if (isElementTarget(target)) {
-        drawLayoutHandle(target, index);
-      }
-    });
-
+    state.selectedTargets.forEach((t, i) => { if (isElementTarget(t)) drawLayoutHandle(t, i, frag); });
     if (!state.dragSession && state.layoutInsertHint?.target && isElementTarget(state.layoutInsertHint.target)) {
-      drawLayoutInsertButton(state.layoutInsertHint.target, state.layoutInsertHint.edge);
+      drawLayoutInsertButton(state.layoutInsertHint.target, state.layoutInsertHint.edge, frag);
     }
-
-    if (state.dragSession) {
-      drawDraggingHandle(state.dragSession.clientX, state.dragSession.clientY);
-    }
+    if (state.dragSession) drawDraggingHandle(state.dragSession.clientX, state.dragSession.clientY, frag);
   }
+  if (frag !== state.overlayLayer) state.overlayLayer.replaceChildren(frag);
 }
 
 function clearHover() {
-  if (!state.hoveredTarget && !state.hoveredSelectedTarget && !state.layoutInsertHint) {
-    return;
-  }
-
+  if (!state.hoveredTarget && !state.hoveredSelectedTarget && !state.layoutInsertHint) return;
   state.hoveredTarget = null;
   state.hoveredSelectedTarget = null;
   state.layoutInsertHint = null;
-  if (!state.hoverLock) {
-    clearHoverLockSnapshot();
-  }
+  if (!state.hoverLock) clearHoverLockSnapshot();
   refreshHighlights();
 }
 
-function setSelectedHighlightsVisible(visible) {
-  state.highlightsVisible = visible;
-  refreshHighlights();
-}
+function setSelectedHighlightsVisible(visible) { state.highlightsVisible = visible; refreshHighlights(); }
 
 function setListOpen(open) {
   ensureToolbar();
@@ -1711,789 +760,321 @@ function setListOpen(open) {
 }
 
 function setSelectionMode(mode, shouldNotify = true) {
-  if (!MODE_LABELS[mode]) {
-    return;
-  }
-
-  if (state.selectionMode !== mode) {
-    closeAdjustPopover();
-  }
+  if (!MODE_LABELS[mode]) return;
+  if (state.selectionMode !== mode) closeAdjustPopover();
   state.selectionMode = mode;
-  if (mode !== "browse") {
-    state.lastEditMode = mode;
-  } else if (state.popupFreezeActive && typeof setPopupFreezeActive === "function") {
-    setPopupFreezeActive(false, { shouldNotify: false });
-  }
+  if (mode !== "browse") state.lastEditMode = mode;
+  else if (state.popupFreezeActive && typeof setPopupFreezeActive === "function") setPopupFreezeActive(false, { shouldNotify: false });
   cleanupDragSessionArtifacts(state.dragSession);
   state.dragSession = null;
-
   if (mode === "layout") {
     state.selectedTargets = state.selectedTargets.filter(isElementTarget);
     renderSelection();
   }
-
   for (const button of state.modeButtons) {
-    const isActive = button.dataset.mode === mode;
-    button.dataset.state = isActive ? "active" : "inactive";
-    button.setAttribute("aria-pressed", isActive ? "true" : "false");
+    const active = button.dataset.mode === mode;
+    button.dataset.state = active ? "active" : "inactive";
+    button.setAttribute("aria-pressed", active ? "true" : "false");
   }
-
   clearHover();
   refreshHighlights();
-
-  if (shouldNotify && state.active) {
-    showToast(`已切换为${MODE_LABELS[mode]}`);
-  }
+  if (shouldNotify && state.active) showToast(`已切换为${MODE_LABELS[mode]}`);
 }
 
 function setHover(target) {
   if (!target) {
-    if (state.hoveredTarget || state.hoveredSelectedTarget) {
-      clearHover();
-    }
+    if (state.hoveredTarget || state.hoveredSelectedTarget) clearHover();
     return;
   }
-
-  if (hasSelectedTarget(target)) {
-    if (isSameTarget(state.hoveredSelectedTarget, target)) {
-      return;
-    }
-    state.hoveredTarget = null;
-    state.hoveredSelectedTarget = target;
-    if (state.selectionMode === "adjust") {
-      prepareHoverLockSnapshot(target);
-    }
-    refreshHighlights();
-    return;
-  }
-
-  if (isSameTarget(state.hoveredTarget, target)) {
-    return;
-  }
-
-  state.hoveredTarget = target;
-  state.hoveredSelectedTarget = null;
-  if (state.selectionMode === "adjust") {
-    prepareHoverLockSnapshot(target);
-  }
+  const selected = hasSelectedTarget(target);
+  if (selected ? isSameTarget(state.hoveredSelectedTarget, target) : isSameTarget(state.hoveredTarget, target)) return;
+  state.hoveredTarget = selected ? null : target;
+  state.hoveredSelectedTarget = selected ? target : null;
+  if (state.selectionMode === "adjust") prepareHoverLockSnapshot(target);
   refreshHighlights();
 }
 
+// --- Layout drag-and-drop planning & execution ---
 function getLayoutAxisForContainer(container) {
-  if (!(container instanceof Element)) {
-    return "y";
-  }
-
+  if (!(container instanceof Element)) return "y";
   const styles = window.getComputedStyle(container);
-  if (styles.display === "flex" || styles.display === "inline-flex") {
-    return styles.flexDirection.startsWith("column") ? "y" : "x";
-  }
-
+  if (styles.display === "flex" || styles.display === "inline-flex") return styles.flexDirection.startsWith("column") ? "y" : "x";
   if (styles.display === "grid" || styles.display === "inline-grid") {
-    const columns = styles.gridTemplateColumns
-      .split(" ")
-      .map((item) => item.trim())
-      .filter((item) => item && item !== "none").length;
-    return columns > 1 ? "x" : "y";
+    return styles.gridTemplateColumns.split(" ").filter((item) => item.trim() && item.trim() !== "none").length > 1 ? "x" : "y";
   }
-
-  const childRects = Array.from(container.children)
-    .filter((element) => isSelectableElement(element))
-    .map((element) => element.getBoundingClientRect())
-    .filter((rect) => rect.width > 0 && rect.height > 0);
-
-  if (childRects.length >= 2) {
-    const centerXs = childRects.map((rect) => rect.left + rect.width / 2);
-    const centerYs = childRects.map((rect) => rect.top + rect.height / 2);
-    const spreadX = Math.max(...centerXs) - Math.min(...centerXs);
-    const spreadY = Math.max(...centerYs) - Math.min(...centerYs);
-
-    if (spreadX > spreadY * 1.2) {
-      return "x";
-    }
-
-    if (spreadY > spreadX * 1.2) {
-      return "y";
-    }
+  const rects = [...container.children].filter(isSelectableElement).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  if (rects.length >= 2) {
+    const xs = rects.map((r) => r.left + r.width / 2), ys = rects.map((r) => r.top + r.height / 2);
+    const sx = Math.max(...xs) - Math.min(...xs), sy = Math.max(...ys) - Math.min(...ys);
+    if (sx > sy * 1.2) return "x";
   }
-
   return "y";
 }
 
-function getAxisStart(rect, axis) {
-  return axis === "x" ? rect.left : rect.top;
-}
-
-function getAxisSize(rect, axis) {
-  return axis === "x" ? rect.width : rect.height;
-}
-
-function getAxisPoint(clientX, clientY, axis) {
-  return axis === "x" ? clientX : clientY;
-}
-
-function getAxisCenter(rect, axis) {
-  return getAxisStart(rect, axis) + getAxisSize(rect, axis) / 2;
-}
+const getAxisStart = (r, axis) => (axis === "x" ? r.left : r.top);
+const getAxisSize = (r, axis) => (axis === "x" ? r.width : r.height);
+const getAxisPoint = (x, y, axis) => (axis === "x" ? x : y);
+const getAxisCenter = (r, axis) => getAxisStart(r, axis) + getAxisSize(r, axis) / 2;
 
 function getPreferredLayoutAnchor(element) {
-  if (!(element instanceof Element)) {
-    return null;
-  }
-
-  return (
-    element.closest?.(
-      'button, a, input, textarea, select, label, p, h1, h2, h3, h4, h5, h6, li, [role="button"]'
-    ) || element
-  );
+  return element instanceof Element ? element.closest?.('button, a, input, textarea, select, label, p, h1, h2, h3, h4, h5, h6, li, [role="button"]') || element : null;
 }
 
 function isLayoutAnchorCandidate(element) {
-  if (!(element instanceof Element)) {
-    return false;
-  }
-
-  const tag = element.tagName.toLowerCase();
-  if (
-    /^(button|a|input|textarea|select|label|p|h1|h2|h3|h4|h5|h6|li|img|svg|picture)$/.test(tag)
-  ) {
-    return true;
-  }
-
-  if (element.getAttribute("role") === "button") {
-    return true;
-  }
-
-  const styles = window.getComputedStyle(element);
-  return (
-    element.children.length <= 1 &&
-    !["flex", "inline-flex", "grid", "inline-grid"].includes(styles.display)
-  );
+  if (!(element instanceof Element)) return false;
+  if (/^(button|a|input|textarea|select|label|p|h[1-6]|li|img|svg|picture)$/.test(element.tagName.toLowerCase()) || element.getAttribute("role") === "button") return true;
+  return element.children.length <= 1 && !["flex", "inline-flex", "grid", "inline-grid"].includes(window.getComputedStyle(element).display);
 }
 
 function isLayoutContainerCandidate(element) {
-  if (!(element instanceof Element)) {
-    return false;
-  }
-
-  if (!element.children.length) {
-    return false;
-  }
-
-  const styles = window.getComputedStyle(element);
-  return ["flex", "inline-flex", "grid", "inline-grid", "block"].includes(styles.display);
+  return element instanceof Element && element.children.length > 0 && ["flex", "inline-flex", "grid", "inline-grid", "block"].includes(window.getComputedStyle(element).display);
 }
 
 function getLayoutCandidateElements(clientX, clientY) {
-  const stack = document.elementsFromPoint(clientX, clientY);
-  const seen = new Set();
-  const candidates = [];
-
-  function addCandidate(element) {
-    if (!(element instanceof Element) || seen.has(element) || !isSelectableElement(element)) {
-      return;
-    }
-    seen.add(element);
-    candidates.push(element);
+  const seen = new Set(), candidates = [];
+  const add = (el) => { if (el instanceof Element && !seen.has(el) && isSelectableElement(el)) { seen.add(el); candidates.push(el); } };
+  for (const el of document.elementsFromPoint(clientX, clientY)) {
+    add(getPreferredLayoutAnchor(el));
+    for (let cur = el, depth = 0; cur && cur !== document.body && cur !== document.documentElement && depth < 5; cur = cur.parentElement, depth += 1) add(cur);
   }
-
-  for (const element of stack) {
-    addCandidate(getPreferredLayoutAnchor(element));
-    let current = element;
-    let depth = 0;
-    while (current && current !== document.body && current !== document.documentElement && depth < 5) {
-      addCandidate(current);
-      current = current.parentElement;
-      depth += 1;
-    }
-  }
-
   return candidates;
 }
 
 function getSelectableDirectChildren(parent, draggedElement) {
-  if (!(parent instanceof Element)) {
-    return [];
-  }
-
-  return Array.from(parent.children).filter(
-    (element) =>
-      element !== draggedElement &&
-      isSelectableElement(element) &&
-      !draggedElement?.contains?.(element)
-  );
+  return parent instanceof Element ? [...parent.children].filter((el) => el !== draggedElement && isSelectableElement(el) && !draggedElement?.contains?.(el)) : [];
 }
 
 function resolveLayoutAnchorContext(anchorElement, draggedElement) {
-  if (!(anchorElement instanceof Element)) {
-    return null;
-  }
-
-  let current = anchorElement;
-  let fallbackContext = null;
-
+  if (!(anchorElement instanceof Element)) return null;
+  let current = anchorElement, fallback = null;
   while (current?.parentElement) {
     const parent = current.parentElement;
-    if (
-      parent === document.body ||
-      parent === document.documentElement ||
-      !isSelectableElement(parent)
-    ) {
-      break;
-    }
-
-    const styles = window.getComputedStyle(parent);
-    const directChildren = getSelectableDirectChildren(parent, draggedElement);
-    const isPrimaryLayoutContainer = ["flex", "inline-flex", "grid", "inline-grid"].includes(styles.display);
-    const isFallbackStructuredContainer = directChildren.length >= 2;
-
-    if (isPrimaryLayoutContainer) {
-      return { parent, anchorChild: current };
-    }
-
-    if (!fallbackContext && isFallbackStructuredContainer) {
-      fallbackContext = { parent, anchorChild: current };
-    }
-
+    if (parent === document.body || parent === document.documentElement || !isSelectableElement(parent)) break;
+    if (["flex", "inline-flex", "grid", "inline-grid"].includes(window.getComputedStyle(parent).display)) return { parent, anchorChild: current };
+    if (!fallback && getSelectableDirectChildren(parent, draggedElement).length >= 2) fallback = { parent, anchorChild: current };
     current = parent;
   }
-
-  return (
-    fallbackContext ||
-    (anchorElement.parentElement
-      ? { parent: anchorElement.parentElement, anchorChild: anchorElement }
-      : null)
-  );
+  return fallback || (anchorElement.parentElement ? { parent: anchorElement.parentElement, anchorChild: anchorElement } : null);
 }
 
 function buildAnchorDropPlan(anchorElement, draggedElement, clientX, clientY) {
-  if (
-    !(anchorElement instanceof Element) ||
-    !draggedElement ||
-    anchorElement === draggedElement ||
-    draggedElement.contains(anchorElement) ||
-    anchorElement.contains(draggedElement)
-  ) {
-    return null;
-  }
-
-  const context = resolveLayoutAnchorContext(anchorElement, draggedElement);
-  const parent = context?.parent || null;
-  const anchorChild = context?.anchorChild || null;
-  const target = anchorChild ? createElementTarget(anchorChild) : null;
-  const rect = target ? mergeRects(getTargetClientRects(target)) : null;
-  if (!rect || !parent) {
-    return null;
-  }
-
-  const axis = getLayoutAxisForContainer(parent);
-  const ratio =
-    (getAxisPoint(clientX, clientY, axis) - getAxisStart(rect, axis)) /
-    Math.max(1, getAxisSize(rect, axis));
-
+  if (!(anchorElement instanceof Element) || !draggedElement || anchorElement === draggedElement || draggedElement.contains(anchorElement) || anchorElement.contains(draggedElement)) return null;
+  const ctx = resolveLayoutAnchorContext(anchorElement, draggedElement);
+  if (!ctx?.parent || !ctx.anchorChild) return null;
+  const target = createElementTarget(ctx.anchorChild);
+  const rect = mergeRects(getTargetClientRects(target));
+  if (!rect) return null;
+  const axis = getLayoutAxisForContainer(ctx.parent);
+  const ratio = (getAxisPoint(clientX, clientY, axis) - getAxisStart(rect, axis)) / Math.max(1, getAxisSize(rect, axis));
+  const score = rect.width * rect.height;
   if (hasSelectedTarget(target) && ratio >= 0.35 && ratio <= 0.65) {
-    return {
-      operation: "swap",
-      highlightTarget: target,
-      targetElement: anchorChild,
-      score: rect.width * rect.height
-    };
+    return { operation: "swap", highlightTarget: target, targetElement: ctx.anchorChild, score };
   }
-
   const position = ratio < 0.5 ? "before" : "after";
-  return {
-    operation: "insert",
-    highlightTarget: target,
-    targetElement: anchorChild,
-    parent,
-    position,
-    referenceNode: position === "before" ? anchorChild : anchorChild.nextSibling,
-    score: rect.width * rect.height
-  };
+  return { operation: "insert", highlightTarget: target, targetElement: ctx.anchorChild, parent: ctx.parent, position, referenceNode: position === "before" ? ctx.anchorChild : ctx.anchorChild.nextSibling, score };
 }
 
 function buildContainerDropPlan(containerElement, draggedElement, clientX, clientY) {
-  if (
-    !(containerElement instanceof Element) ||
-    !draggedElement ||
-    containerElement === draggedElement ||
-    draggedElement.contains(containerElement)
-  ) {
-    return null;
-  }
-
+  if (!(containerElement instanceof Element) || !draggedElement || containerElement === draggedElement || draggedElement.contains(containerElement)) return null;
   const rect = containerElement.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0 || !pointInRect(clientX, clientY, rect)) {
-    return null;
-  }
-
+  if (rect.width <= 0 || rect.height <= 0 || !pointInRect(clientX, clientY, rect)) return null;
   const axis = getLayoutAxisForContainer(containerElement);
   const pointer = getAxisPoint(clientX, clientY, axis);
-  const childEntries = Array.from(containerElement.children)
-    .filter(
-      (element) =>
-        element !== draggedElement &&
-        isSelectableElement(element) &&
-        !draggedElement.contains(element)
-    )
-    .map((element) => {
-      const target = createElementTarget(element);
-      const childRect = mergeRects(getTargetClientRects(target));
-      return childRect ? { element, target, rect: childRect } : null;
-    })
-    .filter(Boolean)
-    .sort((a, b) => getAxisCenter(a.rect, axis) - getAxisCenter(b.rect, axis));
-
+  const score = rect.width * rect.height;
+  const childEntries = getSelectableDirectChildren(containerElement, draggedElement)
+    .map((el) => { const t = createElementTarget(el), r = mergeRects(getTargetClientRects(t)); return r ? { element: el, target: t, rect: r } : null; })
+    .filter(Boolean).sort((a, b) => getAxisCenter(a.rect, axis) - getAxisCenter(b.rect, axis));
   if (!childEntries.length) {
-    return {
-      operation: "insert",
-      highlightTarget: createElementTarget(containerElement),
-      targetElement: null,
-      parent: containerElement,
-      position: "append",
-      referenceNode: null,
-      score: rect.width * rect.height
-    };
+    return { operation: "insert", highlightTarget: createElementTarget(containerElement), targetElement: null, parent: containerElement, position: "append", referenceNode: null, score };
   }
-
-  const referenceEntry = childEntries.find((entry) => pointer < getAxisCenter(entry.rect, axis));
-  if (referenceEntry) {
-    return {
-      operation: "insert",
-      highlightTarget: referenceEntry.target,
-      targetElement: referenceEntry.element,
-      parent: containerElement,
-      position: "before",
-      referenceNode: referenceEntry.element,
-      score: rect.width * rect.height
-    };
-  }
-
-  const lastEntry = childEntries[childEntries.length - 1];
-  return {
-    operation: "insert",
-    highlightTarget: lastEntry.target,
-    targetElement: lastEntry.element,
-    parent: containerElement,
-    position: "after",
-    referenceNode: null,
-    score: rect.width * rect.height
-  };
+  const ref = childEntries.find((e) => pointer < getAxisCenter(e.rect, axis));
+  const entry = ref || childEntries[childEntries.length - 1];
+  return { operation: "insert", highlightTarget: entry.target, targetElement: entry.element, parent: containerElement, position: ref ? "before" : "after", referenceNode: ref ? entry.element : null, score };
 }
 
 function getLayoutDropPlan(clientX, clientY, draggedTarget) {
-  const draggedElement = getTargetElement(draggedTarget);
-  if (!draggedElement) {
-    return null;
-  }
-
-  const candidates = getLayoutCandidateElements(clientX, clientY);
+  const draggedEl = getTargetElement(draggedTarget);
+  if (!draggedEl) return null;
   const plans = [];
-  for (const element of candidates) {
-    if (isLayoutAnchorCandidate(element)) {
-      const anchorPlan = buildAnchorDropPlan(element, draggedElement, clientX, clientY);
-      if (anchorPlan) {
-        plans.push(anchorPlan);
-      }
-    }
-
-    if (isLayoutContainerCandidate(element)) {
-      const containerPlan = buildContainerDropPlan(element, draggedElement, clientX, clientY);
-      if (containerPlan) {
-        plans.push(containerPlan);
-      }
-    }
+  for (const el of getLayoutCandidateElements(clientX, clientY)) {
+    if (isLayoutAnchorCandidate(el)) { const p = buildAnchorDropPlan(el, draggedEl, clientX, clientY); if (p) plans.push(p); }
+    if (isLayoutContainerCandidate(el)) { const p = buildContainerDropPlan(el, draggedEl, clientX, clientY); if (p) plans.push(p); }
   }
-
   return plans.sort((a, b) => (a.score || Number.MAX_SAFE_INTEGER) - (b.score || Number.MAX_SAFE_INTEGER))[0] || null;
 }
 
 function getSelectedOnlyLayoutDropPlan(clientX, clientY, draggedTarget) {
-  const candidates = state.selectedTargets
-    .filter(isElementTarget)
-    .filter((target) => !isSameTarget(target, draggedTarget))
-    .map((target) => {
-      const rect = mergeRects(getTargetClientRects(target));
-      return rect ? { target, rect } : null;
-    })
-    .filter(Boolean);
-
-  if (!candidates.length) {
-    return null;
-  }
-
-  const containing = candidates
-    .filter(({ rect }) => pointInRect(clientX, clientY, rect))
-    .sort((a, b) => a.rect.width * a.rect.height - b.rect.width * b.rect.height)[0];
-
-  if (!containing) {
-    return null;
-  }
-
-  return {
-    operation: "swap",
-    highlightTarget: containing.target,
-    targetElement: getTargetElement(containing.target)
-  };
+  const match = state.selectedTargets
+    .filter((t) => isElementTarget(t) && !isSameTarget(t, draggedTarget))
+    .map((target) => { const rect = mergeRects(getTargetClientRects(target)); return rect && pointInRect(clientX, clientY, rect) ? { target, rect } : null; })
+    .filter(Boolean).sort((a, b) => a.rect.width * a.rect.height - b.rect.width * b.rect.height)[0];
+  return match ? { operation: "swap", highlightTarget: match.target, targetElement: getTargetElement(match.target) } : null;
 }
 
 function startLayoutDrag(index, event, dragMode = "free") {
   pruneSelectedTargets();
   const draggedTarget = state.selectedTargets[index];
-  if (!isElementTarget(draggedTarget)) {
-    return;
-  }
+  if (!isElementTarget(draggedTarget)) return;
+  const draggedEl = getTargetElement(draggedTarget);
+  const rect = draggedEl?.getBoundingClientRect();
+  if (!draggedEl || !rect) return;
 
-  const draggedElement = getTargetElement(draggedTarget);
-  const rect = draggedElement?.getBoundingClientRect();
-  if (!draggedElement || !rect) {
-    return;
-  }
-
-  const sourceIdentity = describeLayoutIdentity(draggedElement);
-  const preview = draggedElement.cloneNode(true);
-  const draggedElementOpacity = draggedElement.style.opacity;
-  const draggedElementDisplay = draggedElement.style.display;
-  const originalPosition = captureElementPosition(draggedElement);
+  const sourceIdentity = describeLayoutIdentity(draggedEl);
+  const preview = draggedEl.cloneNode(true);
+  const draggedElementOpacity = draggedEl.style.opacity;
+  const draggedElementDisplay = draggedEl.style.display;
+  const originalPosition = captureElementPosition(draggedEl);
   let placeholder = null;
 
   preview.classList.add("chat-context-picker-drag-preview");
   preview.dataset.chatContextPickerUi = "true";
-  preview.style.width = `${rect.width}px`;
-  preview.style.height = `${rect.height}px`;
-  preview.style.left = `${rect.left}px`;
-  preview.style.top = `${rect.top}px`;
-
+  Object.assign(preview.style, { width: `${rect.width}px`, height: `${rect.height}px`, left: `${rect.left}px`, top: `${rect.top}px` });
   document.documentElement.appendChild(preview);
 
   if (dragMode === "free" && originalPosition.parent) {
-    placeholder = draggedElement.cloneNode(false);
+    placeholder = draggedEl.cloneNode(false);
     placeholder.classList.add("chat-context-picker-layout-placeholder");
     placeholder.dataset.chatContextPickerUi = "true";
-    placeholder.removeAttribute("id");
-    placeholder.removeAttribute("name");
-    placeholder.removeAttribute("for");
-    placeholder.removeAttribute("aria-labelledby");
-    placeholder.removeAttribute("aria-describedby");
+    ["id", "name", "for", "aria-labelledby", "aria-describedby"].forEach((attr) => placeholder.removeAttribute(attr));
     placeholder.textContent = "";
     originalPosition.parent.insertBefore(placeholder, originalPosition.nextSibling);
     updateLayoutPlaceholder(placeholder, originalPosition.parent, rect);
-    draggedElement.style.display = "none";
+    draggedEl.style.display = "none";
   } else {
-    draggedElement.dataset.chatContextPickerDragging = "true";
-    draggedElement.style.opacity = "0.22";
+    draggedEl.dataset.chatContextPickerDragging = "true";
+    draggedEl.style.opacity = "0.22";
   }
 
   state.dragSession = {
-    draggedTarget,
-    dragMode,
-    dropTarget: null,
-    dropPosition: null,
-    dropPlan: null,
-    preview,
-    placeholder,
-    draggedElement,
-    draggedElementOpacity,
-    draggedElementDisplay,
-    originalPosition,
-    sourceIdentity,
-    offsetX: event.clientX - rect.left,
-    offsetY: event.clientY - rect.top,
-    draggedRect: {
-      width: rect.width,
-      height: rect.height
-    },
-    pointerId: event.pointerId,
-    clientX: event.clientX,
-    clientY: event.clientY
+    draggedTarget, dragMode, dropTarget: null, dropPosition: null, dropPlan: null,
+    preview, placeholder, draggedElement: draggedEl, draggedElementOpacity, draggedElementDisplay,
+    originalPosition, sourceIdentity, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top,
+    draggedRect: { width: rect.width, height: rect.height }, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY
   };
   state.suppressClickUntil = Date.now() + 400;
   updateDragPreviewPosition(state.dragSession);
   refreshHighlights();
 }
 
-function updateDragPreviewPosition(dragSession) {
-  if (!dragSession?.preview) {
-    return;
-  }
-
-  dragSession.preview.style.left = `${dragSession.clientX - dragSession.offsetX}px`;
-  dragSession.preview.style.top = `${dragSession.clientY - dragSession.offsetY}px`;
+function updateDragPreviewPosition(s) {
+  if (!s?.preview) return;
+  s.preview.style.left = `${s.clientX - s.offsetX}px`;
+  s.preview.style.top = `${s.clientY - s.offsetY}px`;
 }
 
 function updateLayoutPlaceholder(placeholder, parent, draggedRect) {
-  if (!(placeholder instanceof Element) || !(parent instanceof Element) || !draggedRect) {
-    return;
-  }
-
+  if (!(placeholder instanceof Element) || !(parent instanceof Element) || !draggedRect) return;
   const axis = getLayoutAxisForContainer(parent);
+  const w = Math.max(12, Math.round(draggedRect.width)), h = Math.max(12, Math.round(draggedRect.height));
   placeholder.dataset.axis = axis;
-  placeholder.style.width = `${Math.max(12, Math.round(draggedRect.width))}px`;
-  placeholder.style.height = `${Math.max(12, Math.round(draggedRect.height))}px`;
-  placeholder.style.minWidth = axis === "x" ? `${Math.max(12, Math.round(draggedRect.width))}px` : "0";
-  placeholder.style.minHeight = axis === "y" ? `${Math.max(12, Math.round(draggedRect.height))}px` : "0";
+  Object.assign(placeholder.style, { width: `${w}px`, height: `${h}px`, minWidth: axis === "x" ? `${w}px` : "0", minHeight: axis === "y" ? `${h}px` : "0" });
 }
 
 function moveLayoutPlaceholder(dragSession, dropPlan) {
-  if (!dragSession?.placeholder) {
-    return;
-  }
-
-  const placeholder = dragSession.placeholder;
-  const fallbackParent = dragSession.originalPosition?.parent;
-  const fallbackReference = dragSession.originalPosition?.nextSibling || null;
-
-  if (dropPlan?.operation === "insert" && dropPlan.parent) {
-    updateLayoutPlaceholder(placeholder, dropPlan.parent, dragSession.draggedRect);
-    dropPlan.parent.insertBefore(placeholder, dropPlan.referenceNode || null);
-    return;
-  }
-
-  if (fallbackParent) {
-    updateLayoutPlaceholder(placeholder, fallbackParent, dragSession.draggedRect);
-    fallbackParent.insertBefore(placeholder, fallbackReference);
-  }
+  if (!dragSession?.placeholder) return;
+  const targetParent = dropPlan?.operation === "insert" && dropPlan.parent ? dropPlan.parent : dragSession.originalPosition?.parent;
+  if (!targetParent) return;
+  updateLayoutPlaceholder(dragSession.placeholder, targetParent, dragSession.draggedRect);
+  targetParent.insertBefore(dragSession.placeholder, dropPlan?.operation === "insert" && dropPlan.parent ? (dropPlan.referenceNode || null) : (dragSession.originalPosition?.nextSibling || null));
 }
 
-function cleanupDragSessionArtifacts(dragSession) {
-  if (!dragSession) {
-    return;
+function cleanupDragSessionArtifacts(s) {
+  if (!s) return;
+  s.preview?.remove();
+  if (s.draggedElement) {
+    s.draggedElement.style.opacity = s.draggedElementOpacity || "";
+    s.draggedElement.style.display = s.draggedElementDisplay || "";
+    delete s.draggedElement.dataset.chatContextPickerDragging;
   }
-
-  if (dragSession.preview) {
-    dragSession.preview.remove();
-  }
-
-  if (dragSession.draggedElement) {
-    dragSession.draggedElement.style.opacity = dragSession.draggedElementOpacity || "";
-    dragSession.draggedElement.style.display = dragSession.draggedElementDisplay || "";
-    delete dragSession.draggedElement.dataset.chatContextPickerDragging;
-  }
-
-  if (dragSession.placeholder) {
-    dragSession.placeholder.remove();
-  }
+  s.placeholder?.remove();
 }
 
-function getLayoutDropPosition(target, clientX, clientY) {
-  const element = getTargetElement(target);
-  const parent = element?.parentElement;
-  const rect = mergeRects(getTargetClientRects(target));
-  if (!parent || !rect) {
-    return null;
-  }
-
-  const parentStyles = window.getComputedStyle(parent);
-  const isHorizontalFlex =
-    (parentStyles.display === "flex" || parentStyles.display === "inline-flex") &&
-    !parentStyles.flexDirection.startsWith("column");
-
-  if (isHorizontalFlex) {
-    return clientX < rect.left + rect.width / 2 ? "before" : "after";
-  }
-
-  return clientY < rect.top + rect.height / 2 ? "before" : "after";
-}
-
-function moveElementRelative(draggedElement, targetElement, position) {
-  if (
-    !draggedElement ||
-    !targetElement ||
-    draggedElement === targetElement ||
-    draggedElement.contains(targetElement) ||
-    targetElement.contains(draggedElement)
-  ) {
-    return false;
-  }
-
-  const targetParent = targetElement.parentNode;
-  if (!targetParent) {
-    return false;
-  }
-
-  const referenceNode = position === "before" ? targetElement : targetElement.nextSibling;
-  const currentNextSibling = draggedElement.nextSibling;
-  const currentParent = draggedElement.parentNode;
-
-  if (
-    currentParent === targetParent &&
-    ((position === "before" && currentNextSibling === targetElement) ||
-      (position === "after" && targetElement.nextSibling === draggedElement))
-  ) {
-    return false;
-  }
-
-  targetParent.insertBefore(draggedElement, referenceNode);
+function moveElementToPlacement(draggedEl, parent, referenceNode) {
+  if (!draggedEl || !parent || parent === draggedEl || draggedEl.contains(parent)) return false;
+  if (draggedEl.parentNode === parent && draggedEl.nextSibling === referenceNode) return false;
+  if (referenceNode && referenceNode.parentNode !== parent) return false;
+  parent.insertBefore(draggedEl, referenceNode);
   return true;
 }
 
-function moveElementToPlacement(draggedElement, parent, referenceNode) {
-  if (!draggedElement || !parent || parent === draggedElement || draggedElement.contains(parent)) {
-    return false;
-  }
-
-  const currentParent = draggedElement.parentNode;
-  const currentNextSibling = draggedElement.nextSibling;
-  if (currentParent === parent && currentNextSibling === referenceNode) {
-    return false;
-  }
-
-  if (referenceNode && referenceNode.parentNode !== parent) {
-    return false;
-  }
-
-  parent.insertBefore(draggedElement, referenceNode);
-  return true;
-}
-
-function swapElementPositions(firstElement, secondElement) {
-  if (
-    !firstElement ||
-    !secondElement ||
-    firstElement === secondElement ||
-    firstElement.contains(secondElement) ||
-    secondElement.contains(firstElement)
-  ) {
-    return false;
-  }
-
-  const firstParent = firstElement.parentNode;
-  const secondParent = secondElement.parentNode;
-  if (!firstParent || !secondParent) {
-    return false;
-  }
-
-  const firstPlaceholder = document.createComment("chat-context-picker-first");
-  const secondPlaceholder = document.createComment("chat-context-picker-second");
-
-  firstParent.replaceChild(firstPlaceholder, firstElement);
-  secondParent.replaceChild(secondPlaceholder, secondElement);
-  firstPlaceholder.parentNode.replaceChild(secondElement, firstPlaceholder);
-  secondPlaceholder.parentNode.replaceChild(firstElement, secondPlaceholder);
+function swapElementPositions(first, second) {
+  if (!first || !second || first === second || first.contains(second) || second.contains(first) || !first.parentNode || !second.parentNode) return false;
+  const p1 = document.createComment("chat-context-picker-first"), p2 = document.createComment("chat-context-picker-second");
+  first.parentNode.replaceChild(p1, first);
+  second.parentNode.replaceChild(p2, second);
+  p1.parentNode.replaceChild(second, p1);
+  p2.parentNode.replaceChild(first, p2);
   return true;
 }
 
 function finishLayoutDrag(event) {
-  if (!state.dragSession) {
-    return;
-  }
-
   const dragSession = state.dragSession;
-  const { draggedTarget, dropPlan } = dragSession;
+  if (!dragSession) return;
   state.dragSession = null;
-
-  if (event?.type === "pointercancel") {
+  const { draggedTarget, dropPlan } = dragSession;
+  if (event?.type === "pointercancel" || !draggedTarget || !dropPlan) {
     cleanupDragSessionArtifacts(dragSession);
-    refreshHighlights();
-    return;
+    return refreshHighlights();
   }
 
-  if (!draggedTarget || !dropPlan) {
-    cleanupDragSessionArtifacts(dragSession);
-    refreshHighlights();
-    return;
-  }
-
-  const draggedElement = getTargetElement(draggedTarget);
+  const draggedEl = getTargetElement(draggedTarget);
   let changed = false;
-  const previousSelectionSnapshot = snapshotSelection();
-  // Exclude the temporary placeholder from positional selectors and HTML.
-  const placeholderParent = dragSession.placeholder?.parentNode;
-  const placeholderNext = dragSession.placeholder?.nextSibling;
+  const prevSnap = snapshotSelection();
+  const phParent = dragSession.placeholder?.parentNode, phNext = dragSession.placeholder?.nextSibling;
   dragSession.placeholder?.remove();
-  const instructionPlan = dropPlan.operation === "insert" && placeholderParent
-    ? { ...dropPlan, parent: placeholderParent, referenceNode: placeholderNext }
-    : dropPlan;
+  const instructionPlan = dropPlan.operation === "insert" && phParent ? { ...dropPlan, parent: phParent, referenceNode: phNext } : dropPlan;
   const instruction = captureLayoutInstruction(draggedTarget, instructionPlan, dragSession.sourceIdentity);
-  if (placeholderParent) placeholderParent.insertBefore(dragSession.placeholder, placeholderNext);
+  if (phParent) phParent.insertBefore(dragSession.placeholder, phNext);
 
   if (dropPlan.operation === "swap") {
-    const targetElement = dropPlan.targetElement;
-    if (!targetElement) {
-      cleanupDragSessionArtifacts(dragSession);
-      refreshHighlights();
-      return;
-    }
-
-    const previousPositions = [
-      { element: draggedElement, position: dragSession.originalPosition || captureElementPosition(draggedElement) },
-      { element: targetElement, position: captureElementPosition(targetElement) }
+    if (!dropPlan.targetElement) { cleanupDragSessionArtifacts(dragSession); return refreshHighlights(); }
+    const prevPositions = [
+      { element: draggedEl, position: dragSession.originalPosition || captureElementPosition(draggedEl) },
+      { element: dropPlan.targetElement, position: captureElementPosition(dropPlan.targetElement) }
     ];
-
-    changed = swapElementPositions(draggedElement, targetElement);
+    changed = swapElementPositions(draggedEl, dropPlan.targetElement);
     if (changed) {
       applyLayoutInteractionPrompts(draggedTarget, dropPlan, instruction);
-      pushHistoryEntry({
-        type: "dom-positions",
-        positions: previousPositions,
-        selectionSnapshot: previousSelectionSnapshot
-      });
+      pushHistoryEntry({ type: "dom-positions", positions: prevPositions, selectionSnapshot: prevSnap });
     }
   } else if (dropPlan.operation === "insert") {
-    const previousPosition = dragSession.originalPosition || captureElementPosition(draggedElement);
+    const prevPos = dragSession.originalPosition || captureElementPosition(draggedEl);
     if (dragSession.placeholder?.parentNode) {
-      const finalParent = dragSession.placeholder.parentNode;
-      const finalNextSibling = dragSession.placeholder.nextSibling;
-      finalParent.insertBefore(draggedElement, dragSession.placeholder);
-      changed =
-        previousPosition.parent !== finalParent || previousPosition.nextSibling !== finalNextSibling;
+      const fp = dragSession.placeholder.parentNode, fn = dragSession.placeholder.nextSibling;
+      fp.insertBefore(draggedEl, dragSession.placeholder);
+      changed = prevPos.parent !== fp || prevPos.nextSibling !== fn;
     } else {
-      changed = moveElementToPlacement(draggedElement, dropPlan.parent, dropPlan.referenceNode);
+      changed = moveElementToPlacement(draggedEl, dropPlan.parent, dropPlan.referenceNode);
     }
     if (changed) {
       applyLayoutInteractionPrompts(draggedTarget, dropPlan, instruction);
-      pushHistoryEntry({
-        type: "dom-move",
-        element: draggedElement,
-        position: previousPosition,
-        selectionSnapshot: previousSelectionSnapshot
-      });
+      pushHistoryEntry({ type: "dom-move", element: draggedEl, position: prevPos, selectionSnapshot: prevSnap });
     }
   }
 
   cleanupDragSessionArtifacts(dragSession);
-
-  if (!changed) {
-    showToast("当前这个元素暂时不能放到这个位置");
-    refreshHighlights();
-    return;
-  }
-
+  if (!changed) { showToast("当前这个元素暂时不能放到这个位置"); return refreshHighlights(); }
   renderSelection();
   refreshHighlights();
   showToast(dropPlan.operation === "swap" ? "已交换两个元素的位置" : "已移动元素位置");
 }
 
+// --- Prompt popover lifecycle ---
 function openPromptPopover(target, anchorRect = null) {
   ensurePromptPopover();
-  if (isPromptOpen()) {
-    discardPromptChanges();
-  }
-  const persistedTarget = findSelectedTarget(target) || target;
-  if (typeof captureTargetSnapshot === "function") {
-    captureTargetSnapshot(persistedTarget);
-  }
-  beginHoverLockForPromptTarget(persistedTarget);
-  state.promptTarget = persistedTarget;
-  if (typeof beginPopupEditGuard === "function") {
-    beginPopupEditGuard(persistedTarget);
-  }
-  state.promptDraftValue = persistedTarget.promptText || "";
+  if (isPromptOpen()) discardPromptChanges();
+  const persisted = findSelectedTarget(target) || target;
+  if (typeof captureTargetSnapshot === "function") captureTargetSnapshot(persisted);
+  beginHoverLockForPromptTarget(persisted);
+  state.promptTarget = persisted;
+  if (typeof beginPopupEditGuard === "function") beginPopupEditGuard(persisted);
+  state.promptDraftValue = persisted.promptText || "";
   state.promptSavedSelectionMode = state.selectionMode;
-  renderPromptSuggestions(persistedTarget);
+  renderPromptSuggestions(persisted);
 
-  const rect =
-    mergeRects(getTargetClientRects(persistedTarget)) ||
-    getTargetElement(persistedTarget).getBoundingClientRect();
-  const popoverWidth = Math.min(380, window.innerWidth - 32);
-  const popoverHeight = 232;
-  const placement = getNonOverlappingPopoverPosition(rect, popoverWidth, popoverHeight, {
-    desiredTop: (anchorRect || rect).top - 8,
-    desiredLeft: rect.left
-  });
-
-  state.promptPopover.style.left = `${placement.left}px`;
-  state.promptPopover.style.top = `${placement.top}px`;
+  const rect = mergeRects(getTargetClientRects(persisted)) || getTargetElement(persisted).getBoundingClientRect();
+  const placement = getNonOverlappingPopoverPosition(rect, Math.min(380, window.innerWidth - 32), 232, { desiredTop: (anchorRect || rect).top - 8, desiredLeft: rect.left });
+  Object.assign(state.promptPopover.style, { left: `${placement.left}px`, top: `${placement.top}px` });
   state.promptPopover.dataset.open = "true";
   state.promptTextarea.value = state.promptDraftValue;
   autoResizePromptTextarea();
@@ -2504,14 +1085,9 @@ function openPromptPopover(target, anchorRect = null) {
 }
 
 function closePromptPopover() {
-  if (!state.promptPopover) {
-    return;
-  }
-
+  if (!state.promptPopover) return;
   state.promptPopover.dataset.open = "false";
-  if (typeof endPopupEditGuard === "function") {
-    endPopupEditGuard();
-  }
+  if (typeof endPopupEditGuard === "function") endPopupEditGuard();
   endHoverLock();
   state.promptTarget = null;
   state.promptDraftValue = "";
@@ -2519,85 +1095,52 @@ function closePromptPopover() {
   refreshHighlights();
 }
 
-function isPromptOpen() {
-  return Boolean(state.promptPopover && state.promptPopover.dataset.open === "true");
-}
+function isPromptOpen() { return Boolean(state.promptPopover && state.promptPopover.dataset.open === "true"); }
 
 function savePromptChanges() {
-  if (!isPromptOpen() || !state.promptTarget || !state.promptTextarea) {
-    closePromptPopover();
-    return;
-  }
-
-  const persistedTarget = findSelectedTarget(state.promptTarget) || state.promptTarget;
+  if (!isPromptOpen() || !state.promptTarget || !state.promptTextarea) return closePromptPopover();
+  const persisted = findSelectedTarget(state.promptTarget) || state.promptTarget;
   const previous = snapshotSelection();
-  persistedTarget.promptText = state.promptTextarea.value.trim();
-  persistedTarget.adjustPreserveSelection = true;
-  persistedTarget.preserveDetached = true;
-  if (typeof captureTargetSnapshot === "function") {
-    captureTargetSnapshot(persistedTarget);
-  }
-  const rect = mergeRects(getTargetClientRects(persistedTarget));
+  persisted.promptText = state.promptTextarea.value.trim();
+  persisted.adjustPreserveSelection = true;
+  persisted.preserveDetached = true;
+  if (typeof captureTargetSnapshot === "function") captureTargetSnapshot(persisted);
+  const rect = mergeRects(getTargetClientRects(persisted));
   if (rect) {
-    persistedTarget.adjustPreserveRect = rect;
-    persistedTarget.adjustPreservePageRect = {
-      left: rect.left + window.scrollX,
-      top: rect.top + window.scrollY,
-      right: rect.right + window.scrollX,
-      bottom: rect.bottom + window.scrollY,
-      width: rect.width,
-      height: rect.height
-    };
+    persisted.adjustPreserveRect = rect;
+    persisted.adjustPreservePageRect = { left: rect.left + window.scrollX, top: rect.top + window.scrollY, right: rect.right + window.scrollX, bottom: rect.bottom + window.scrollY, width: rect.width, height: rect.height };
   }
-  const selectedTarget = state.selectedTargets.find((item) => isSameTarget(item, persistedTarget));
-  if (selectedTarget) {
-    selectedTarget.promptText = persistedTarget.promptText;
-    selectedTarget.adjustPreserveSelection = true;
-    selectedTarget.adjustPreserveMirror = persistedTarget.adjustPreserveMirror;
-    if (rect) {
-      selectedTarget.adjustPreserveRect = persistedTarget.adjustPreserveRect;
-      selectedTarget.adjustPreservePageRect = persistedTarget.adjustPreservePageRect;
-    }
+  const selected = state.selectedTargets.find((item) => isSameTarget(item, persisted));
+  if (selected) {
+    selected.promptText = persisted.promptText;
+    selected.adjustPreserveSelection = true;
+    selected.adjustPreserveMirror = persisted.adjustPreserveMirror;
+    if (rect) { selected.adjustPreserveRect = persisted.adjustPreserveRect; selected.adjustPreservePageRect = persisted.adjustPreservePageRect; }
   }
-  state.promptTarget = persistedTarget;
-  if (!areSelectionsEqual(previous, state.selectedTargets)) {
-    pushSelectionHistory(previous);
-  }
+  state.promptTarget = persisted;
+  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
   renderSelection();
   closePromptPopover();
   showToast("已保存修改提示词");
 }
 
 function discardPromptChanges() {
-  if (!isPromptOpen()) {
-    closePromptPopover();
-    return;
-  }
-
-  if (state.promptTextarea) {
+  if (isPromptOpen() && state.promptTextarea) {
     state.promptTextarea.value = state.promptDraftValue || "";
     autoResizePromptTextarea();
   }
-
   closePromptPopover();
 }
 
 function insertPromptText(value) {
-  if (!state.promptTextarea) {
-    return;
-  }
-
-  const spacer = state.promptTextarea.value.trim() ? " " : "";
-  state.promptTextarea.value += `${spacer}${value}`;
+  if (!state.promptTextarea) return;
+  state.promptTextarea.value += `${state.promptTextarea.value.trim() ? " " : ""}${value}`;
   autoResizePromptTextarea();
   state.promptTextarea.focus();
 }
 
 function autoResizePromptTextarea() {
-  if (!state.promptTextarea) {
-    return;
-  }
-
+  if (!state.promptTextarea) return;
   state.promptTextarea.style.height = "0px";
   state.promptTextarea.style.height = `${Math.max(44, state.promptTextarea.scrollHeight)}px`;
 }

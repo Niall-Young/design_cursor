@@ -1,133 +1,55 @@
-// Runtime event handling, activation, and clipboard flows stay in the final stage.
+// Runtime event handling, activation, keyboard shortcuts, and clipboard flows.
+const NON_TEXT_INPUT_TYPES = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
+const ADJUST_SURFACE_SELECTOR = ".chat-context-picker-adjust-popover, .chat-context-picker-size-menu, .chat-context-picker-gap-menu, .chat-context-picker-fill-popover, .chat-context-picker-shadow-popover";
+const EDIT_MODES = new Set(["select", "layout", "adjust"]);
+
 function resolveElementTarget(node) {
-  if (node instanceof Element) {
-    return node;
-  }
-
-  if (node?.nodeType === Node.TEXT_NODE) {
-    return node.parentElement;
-  }
-
-  return null;
+  return node instanceof Element ? node : node?.nodeType === Node.TEXT_NODE ? node.parentElement : null;
 }
 
-function pointInRect(clientX, clientY, rect) {
-  return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+function pointInRect(x, y, r) {
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
 function getFallbackTextNodeFromPoint(clientX, clientY) {
   const element = document.elementFromPoint(clientX, clientY);
-  if (!(element instanceof Element) || isToolbarElement(element)) {
-    return null;
-  }
-
+  if (!(element instanceof Element) || isToolbarElement(element)) return null;
   const stack = [element];
-  let inspected = 0;
-  while (stack.length && inspected < 160) {
+  for (let inspected = 0; stack.length && inspected < 160; inspected += 1) {
     const node = stack.shift();
-    inspected += 1;
-
     if (node?.nodeType === Node.TEXT_NODE) {
-      if (
-        hasMeaningfulText(node) &&
-        getTextNodeClientRects(node).some((rect) => pointInRect(clientX, clientY, rect))
-      ) {
-        return node;
-      }
-      continue;
-    }
-
-    if (node instanceof Element && !isToolbarElement(node)) {
+      if (hasMeaningfulText(node) && getTextNodeClientRects(node).some((r) => pointInRect(clientX, clientY, r))) return node;
+    } else if (node instanceof Element && !isToolbarElement(node)) {
       stack.unshift(...node.childNodes);
     }
   }
-
   return null;
 }
 
 function getTextNodeFromPoint(clientX, clientY) {
-  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
-    return null;
-  }
-
-  let textNode = null;
-
-  if (typeof document.caretRangeFromPoint === "function") {
-    const range = document.caretRangeFromPoint(clientX, clientY);
-    textNode = range?.startContainer || null;
-  } else if (typeof document.caretPositionFromPoint === "function") {
-    const position = document.caretPositionFromPoint(clientX, clientY);
-    textNode = position?.offsetNode || null;
-  }
-
-  if (!hasMeaningfulText(textNode)) {
-    textNode = getFallbackTextNodeFromPoint(clientX, clientY);
-  }
-
-  const rects = getTextNodeClientRects(textNode);
-  if (!rects.some((rect) => pointInRect(clientX, clientY, rect))) {
-    return null;
-  }
-
-  return textNode;
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  let textNode = typeof document.caretRangeFromPoint === "function"
+    ? document.caretRangeFromPoint(clientX, clientY)?.startContainer || null
+    : typeof document.caretPositionFromPoint === "function"
+      ? document.caretPositionFromPoint(clientX, clientY)?.offsetNode || null
+      : null;
+  if (!hasMeaningfulText(textNode)) textNode = getFallbackTextNodeFromPoint(clientX, clientY);
+  return getTextNodeClientRects(textNode).some((r) => pointInRect(clientX, clientY, r)) ? textNode : null;
 }
 
-function createElementTarget(element) {
-  return { kind: "element", element };
-}
-
-function createTextTarget(textNode) {
-  return {
-    kind: "text",
-    node: textNode,
-    parentElement: textNode.parentElement
-  };
-}
-
-function isTransparent(color) {
-  return color === "transparent" || color === "rgba(0, 0, 0, 0)" || color === "rgba(0,0,0,0)";
-}
+function createElementTarget(element) { return { kind: "element", element }; }
+function createTextTarget(textNode) { return { kind: "text", node: textNode, parentElement: textNode.parentElement }; }
 
 function normalizeSelectableTarget(node, clientX, clientY) {
-  const resolvedNode = resolveElementTarget(node);
-
-  if (!(resolvedNode instanceof Element) || isToolbarElement(resolvedNode)) {
-    return null;
-  }
-
-  const svgRoot = resolvedNode.closest?.("svg");
-  const candidateElement = svgRoot || resolvedNode;
-
-  if (!isSelectableElement(candidateElement)) {
-    return null;
-  }
-
-  if (state.selectionMode === "layout") {
-    return createElementTarget(candidateElement);
-  }
-
-  if (state.selectionMode === "adjust") {
+  const resolved = resolveElementTarget(node);
+  if (!(resolved instanceof Element) || isToolbarElement(resolved)) return null;
+  const candidate = resolved.closest?.("svg") || resolved;
+  if (!isSelectableElement(candidate)) return null;
+  if (state.selectionMode !== "layout") {
     const textNode = getTextNodeFromPoint(clientX, clientY);
-    if (hasMeaningfulText(textNode) && candidateElement.contains(textNode.parentElement)) {
-      return createTextTarget(textNode);
-    }
-    return createElementTarget(candidateElement);
+    if (hasMeaningfulText(textNode) && candidate.contains(textNode.parentElement)) return createTextTarget(textNode);
   }
-
-  if (state.selectionMode === "select") {
-    const textNode = getTextNodeFromPoint(clientX, clientY);
-    if (hasMeaningfulText(textNode) && candidateElement.contains(textNode.parentElement)) {
-      return createTextTarget(textNode);
-    }
-    return createElementTarget(candidateElement);
-  }
-
-  const textNode = getTextNodeFromPoint(clientX, clientY);
-  if (hasMeaningfulText(textNode) && candidateElement.contains(textNode.parentElement)) {
-    return createTextTarget(textNode);
-  }
-
-  return createElementTarget(candidateElement);
+  return createElementTarget(candidate);
 }
 
 function updateLastPointerPosition(clientX, clientY) {
@@ -142,15 +64,11 @@ function replaceSingleSelectionTarget(target) {
   state.selectedTargets = [target];
   if (isElementTarget(target)) {
     const parent = getSelectableParent(target.element);
-    if (parent) {
-      rememberSelectableChild(parent, target.element);
-    }
+    if (parent) rememberSelectableChild(parent, target.element);
   }
   state.hoveredTarget = null;
   state.hoveredSelectedTarget = target;
-  if (!areSelectionsEqual(previous, state.selectedTargets)) {
-    pushSelectionHistory(previous);
-  }
+  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
   renderSelection();
   refreshHighlights();
   return target;
@@ -158,41 +76,16 @@ function replaceSingleSelectionTarget(target) {
 
 function navigateSelectionHierarchy(direction) {
   pruneSelectedTargets();
-
-  if (state.selectedTargets.length !== 1) {
-    showToast("请先只选中一个元素");
-    return true;
-  }
-
-  const currentTarget = state.selectedTargets[0];
-  if (!isElementTarget(currentTarget)) {
-    showToast("当前仅支持元素层级切换");
-    return true;
-  }
-
-  const currentElement = currentTarget.element;
-  let nextElement = null;
-
-  if (direction === "parent") {
-    nextElement = getSelectableParent(currentElement);
-    if (!nextElement) {
-      showToast("已到最外层可选元素");
-      return true;
-    }
-    rememberSelectableChild(nextElement, currentElement);
-  } else {
-    nextElement = getSelectableChild(currentElement, {
-      clientX: state.lastPointerClientX,
-      clientY: state.lastPointerClientY
-    });
-    if (!nextElement) {
-      showToast("当前元素没有可选子级");
-      return true;
-    }
-    rememberSelectableChild(currentElement, nextElement);
-  }
-
-  replaceSingleSelectionTarget(createElementTarget(nextElement));
+  if (state.selectedTargets.length !== 1) { showToast("请先只选中一个元素"); return true; }
+  const current = state.selectedTargets[0];
+  if (!isElementTarget(current)) { showToast("当前仅支持元素层级切换"); return true; }
+  const el = current.element;
+  const next = direction === "parent"
+    ? getSelectableParent(el)
+    : getSelectableChild(el, { clientX: state.lastPointerClientX, clientY: state.lastPointerClientY });
+  if (!next) { showToast(direction === "parent" ? "已到最外层可选元素" : "当前元素没有可选子级"); return true; }
+  rememberSelectableChild(direction === "parent" ? next : el, direction === "parent" ? el : next);
+  replaceSingleSelectionTarget(createElementTarget(next));
   showToast(direction === "parent" ? "已选择父元素" : "已选择子元素");
   return true;
 }
@@ -200,15 +93,14 @@ function navigateSelectionHierarchy(direction) {
 function toggleTargetSelection(target) {
   pruneSelectedTargets();
   const previous = snapshotSelection();
-
   const index = state.selectedTargets.findIndex((item) => isSameTarget(item, target));
   if (index >= 0) {
     state.selectedTargets.splice(index, 1);
     showToast(target.kind === "text" ? "已移除文本" : "已移除元素");
   } else {
-    const detachedMatch = findDetachedPersistedMatch(target);
-    if (detachedMatch) {
-      rebindPersistedTarget(detachedMatch, target);
+    const detached = findDetachedPersistedMatch(target);
+    if (detached) {
+      rebindPersistedTarget(detached, target);
       showToast("已重新关联已持久化弹出层目标");
     } else {
       captureTargetSnapshot(target);
@@ -216,18 +108,9 @@ function toggleTargetSelection(target) {
       showToast(target.kind === "text" ? "已添加文本" : "已添加元素");
     }
   }
-
-  if (isSameTarget(state.hoveredTarget, target)) {
-    state.hoveredTarget = null;
-  }
-
-  if (isSameTarget(state.hoveredSelectedTarget, target)) {
-    state.hoveredSelectedTarget = null;
-  }
-
-  if (!areSelectionsEqual(previous, state.selectedTargets)) {
-    pushSelectionHistory(previous);
-  }
+  if (isSameTarget(state.hoveredTarget, target)) state.hoveredTarget = null;
+  if (isSameTarget(state.hoveredSelectedTarget, target)) state.hoveredSelectedTarget = null;
+  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
   renderSelection();
   refreshHighlights();
 }
@@ -239,21 +122,17 @@ function addTargetSelection(target) {
     captureTargetSnapshot(existing);
     return existing;
   }
-
-  const detachedMatch = findDetachedPersistedMatch(target);
-  if (detachedMatch) {
-    rebindPersistedTarget(detachedMatch, target);
+  const detached = findDetachedPersistedMatch(target);
+  if (detached) {
+    rebindPersistedTarget(detached, target);
     renderSelection();
     refreshHighlights();
-    return detachedMatch;
+    return detached;
   }
-
   captureTargetSnapshot(target);
   const previous = snapshotSelection();
   state.selectedTargets.push(target);
-  if (!areSelectionsEqual(previous, state.selectedTargets)) {
-    pushSelectionHistory(previous);
-  }
+  if (!areSelectionsEqual(previous, state.selectedTargets)) pushSelectionHistory(previous);
   renderSelection();
   refreshHighlights();
   return findSelectedTarget(target) || target;
@@ -262,54 +141,35 @@ function addTargetSelection(target) {
 function toggleSelectionWithDirectEditor(target, mode) {
   pruneSelectedTargets();
   const existingIndex = state.selectedTargets.findIndex((item) => isSameTarget(item, target));
-  if (existingIndex >= 0) {
-    removeSelectionAtIndex(existingIndex);
-    return;
-  }
+  if (existingIndex >= 0) return removeSelectionAtIndex(existingIndex);
 
-  const detachedMatch = findDetachedPersistedMatch(target);
-  if (detachedMatch) {
-    const reboundTarget = rebindPersistedTarget(detachedMatch, target);
+  const detached = findDetachedPersistedMatch(target);
+  if (detached) {
+    const rebound = rebindPersistedTarget(detached, target);
     state.hoveredTarget = null;
-    state.hoveredSelectedTarget = reboundTarget;
+    state.hoveredSelectedTarget = rebound;
     renderSelection();
     refreshHighlights();
-    if (mode === "adjust") {
-      openAdjustPopover(reboundTarget);
-      showToast("已重新关联弹出层目标并打开调整面板");
-      return;
-    }
-    openPromptPopover(reboundTarget);
-    showToast("已重新关联弹出层目标并打开输入面板");
+    (mode === "adjust" ? openAdjustPopover : openPromptPopover)(rebound);
+    showToast(mode === "adjust" ? "已重新关联弹出层目标并打开调整面板" : "已重新关联弹出层目标并打开输入面板");
     return;
   }
 
-  const associatedCount =
-    mode === "adjust" && state.associationMode && isAssociableTarget(target)
-      ? getAssociatedElementTargets(target).length
-      : 0;
-  const persistedTarget =
-    associatedCount > 1
-      ? addAssociatedTargetSelection(target)
-      : addTargetSelection(target);
+  const associatedCount = mode === "adjust" && state.associationMode && isAssociableTarget(target) ? getAssociatedElementTargets(target).length : 0;
+  const persisted = associatedCount > 1 ? addAssociatedTargetSelection(target) : addTargetSelection(target);
   state.hoveredTarget = null;
-  state.hoveredSelectedTarget = persistedTarget;
-
+  state.hoveredSelectedTarget = persisted;
   if (mode === "adjust") {
-    openAdjustPopover(persistedTarget);
+    openAdjustPopover(persisted);
     showToast(associatedCount > 1 ? `已打开调整面板，已关联 ${associatedCount} 个同类元素` : "已打开调整面板");
-    return;
+  } else {
+    openPromptPopover(persisted);
+    showToast("已打开输入面板");
   }
-
-  openPromptPopover(persistedTarget);
-  showToast("已打开输入面板");
 }
 
 function clearSelection() {
-  if (!state.selectedTargets.length) {
-    return;
-  }
-
+  if (!state.selectedTargets.length) return;
   const previous = snapshotSelection();
   closePromptPopover();
   closeAdjustPopover();
@@ -324,74 +184,46 @@ function clearSelection() {
 }
 
 function removeSelectionAtIndex(index) {
-  if (!Number.isInteger(index) || index < 0 || index >= state.selectedTargets.length) {
-    return;
-  }
-
+  if (!Number.isInteger(index) || index < 0 || index >= state.selectedTargets.length) return;
   const previous = snapshotSelection();
-  const [removedTarget] = state.selectedTargets.splice(index, 1);
-  if (isSameTarget(state.hoveredTarget, removedTarget)) {
-    state.hoveredTarget = null;
-  }
-
-  if (isSameTarget(state.hoveredSelectedTarget, removedTarget)) {
-    state.hoveredSelectedTarget = null;
-  }
-
-  if (state.promptTarget && isSameTarget(state.promptTarget, removedTarget)) {
-    closePromptPopover();
-  }
-
-  if (state.adjustTarget && isSameTarget(state.adjustTarget, removedTarget)) {
-    closeAdjustPopover();
-  }
-
+  const [removed] = state.selectedTargets.splice(index, 1);
+  if (isSameTarget(state.hoveredTarget, removed)) state.hoveredTarget = null;
+  if (isSameTarget(state.hoveredSelectedTarget, removed)) state.hoveredSelectedTarget = null;
+  if (state.promptTarget && isSameTarget(state.promptTarget, removed)) closePromptPopover();
+  if (state.adjustTarget && isSameTarget(state.adjustTarget, removed)) closeAdjustPopover();
   pushSelectionHistory(previous);
   renderSelection();
   refreshHighlights();
   showToast("已移除条目");
 }
 
-async function copySelectionItem(index) {
-  pruneSelectedTargets();
-  if (!Number.isInteger(index) || index < 0 || index >= state.selectedTargets.length) {
-    return;
-  }
-
-  const payload = buildClipboardPayloadForTargets([state.selectedTargets[index]]);
+async function copyTargetsWithToast(targets, successMessage, errorLabel) {
   try {
-    await writeTextToClipboard(payload);
-    showToast("已复制条目");
+    await writeTextToClipboard(buildClipboardPayloadForTargets(targets));
+    showToast(successMessage);
   } catch (error) {
     showToast("复制失败");
-    console.error("Selection item copy failed", error);
+    console.error(errorLabel, error);
   }
+}
+
+async function copySelectionItem(index) {
+  pruneSelectedTargets();
+  if (!Number.isInteger(index) || index < 0 || index >= state.selectedTargets.length) return;
+  await copyTargetsWithToast([state.selectedTargets[index]], "已复制条目", "Selection item copy failed");
 }
 
 async function copySelection() {
   pruneSelectedTargets();
-  if (!state.selectedTargets.length) {
-    showToast("请先选择至少一个目标");
-    return;
-  }
-
-  const payload = buildClipboardPayload();
-  try {
-    await writeTextToClipboard(payload);
-    showToast("已复制元素上下文");
-  } catch (error) {
-    showToast("复制失败");
-    console.error("Web element context copy failed", error);
-  }
+  if (!state.selectedTargets.length) return showToast("请先选择至少一个目标");
+  await copyTargetsWithToast(state.selectedTargets, "已复制元素上下文", "Web element context copy failed");
 }
 
 function buildClipboardPayloadForTargets(targets) {
   const items = targets.map((target, index) => targetToContext(target, index + 1));
   const isLayoutMode = state.selectionMode === "layout" || items.some((item) => item.layoutPrompt);
   const hasAdjustInstructions = items.some((item) => item.adjustPrompt);
-  const hasReplacementInstructions = items.some(
-    (item) => parseManualPromptInstruction(item.manualPrompt)?.kind === "replace"
-  );
+  const hasReplacementInstructions = items.some((item) => parseManualPromptInstruction(item.manualPrompt)?.kind === "replace");
   const layoutSummary = isLayoutMode
     ? [
         "### 布局调整说明",
@@ -442,11 +274,7 @@ function buildClipboardPayloadForTargets(targets) {
       `- 标签描述：${item.label}`,
       `- 选择清单编号：${item.index}`,
       ...(item.layoutPrompt ? [`- 布局身份：${item.layoutIdentity}`] : []),
-      ...(item.isPopupDescendant
-        ? [
-            `- 所属弹出层：${item.popupDescriptor || "临时弹出层"}${item.detached ? "（已收起，已持久化记录）" : ""}`
-          ]
-        : []),
+      ...(item.isPopupDescendant ? [`- 所属弹出层：${item.popupDescriptor || "临时弹出层"}${item.detached ? "（已收起，已持久化记录）" : ""}`] : []),
       `- 选择器：${item.selector || "不可用"}`,
       `- 角色：${item.role || "无"}`,
       `- Aria 标签：${item.ariaLabel || "无"}`,
@@ -456,11 +284,9 @@ function buildClipboardPayloadForTargets(targets) {
       `- 位置尺寸：x=${item.rect.x}, y=${item.rect.y}, w=${item.rect.width}, h=${item.rect.height}`,
       `- 关键样式：color=${item.style.color}; background=${item.style.backgroundColor}; font-size=${item.style.fontSize}; font-weight=${item.style.fontWeight}; border-radius=${item.style.borderRadius}; display=${item.style.display}; position=${item.style.position}`,
       ...(item.style.backgroundImage
-        ? [
-            /url\s*\(/i.test(item.style.backgroundImage)
-              ? `- 背景图片：${item.style.backgroundImage}${item.style.backgroundSize ? `; background-size=${item.style.backgroundSize}` : ""}${item.style.backgroundPosition ? `; background-position=${item.style.backgroundPosition}` : ""}`
-              : `- 背景图像：${item.style.backgroundImage}`
-          ]
+        ? [/url\s*\(/i.test(item.style.backgroundImage)
+            ? `- 背景图片：${item.style.backgroundImage}${item.style.backgroundSize ? `; background-size=${item.style.backgroundSize}` : ""}${item.style.backgroundPosition ? `; background-position=${item.style.backgroundPosition}` : ""}`
+            : `- 背景图像：${item.style.backgroundImage}`]
         : []),
       `- 当前阴影：${item.style.boxShadow && item.style.boxShadow !== "none" ? item.style.boxShadow : "无"}`,
       ...(item.style.filter ? [`- 当前滤镜：${item.style.filter}`] : []),
@@ -478,418 +304,185 @@ function buildClipboardPayloadForTargets(targets) {
 
 async function writeTextToClipboard(text) {
   if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch (error) {
-      console.warn("navigator.clipboard.writeText failed, falling back", error);
-    }
+    try { await navigator.clipboard.writeText(text); return; } catch (err) { console.warn("navigator.clipboard.writeText failed, falling back", err); }
   }
-
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.setAttribute("readonly", "true");
   textarea.setAttribute("aria-hidden", "true");
-  textarea.style.position = "fixed";
-  textarea.style.top = "-9999px";
-  textarea.style.left = "-9999px";
-  textarea.style.opacity = "0";
-
+  Object.assign(textarea.style, { position: "fixed", top: "-9999px", left: "-9999px", opacity: "0" });
   document.body.appendChild(textarea);
   textarea.focus();
   textarea.select();
   textarea.setSelectionRange(0, textarea.value.length);
-
   const copied = document.execCommand("copy");
   textarea.remove();
-
-  if (!copied) {
-    throw new Error("execCommand copy fallback failed");
-  }
+  if (!copied) throw new Error("execCommand copy fallback failed");
 }
 
-function isLayoutDeepSelectEvent(event) {
-  return Boolean(event?.metaKey || event?.ctrlKey);
-}
+// --- Pointer, viewport, keyboard, and activation lifecycle ---
+function isLayoutDeepSelectEvent(event) { return Boolean(event?.metaKey || event?.ctrlKey); }
 
 function refreshLayoutHoverFromLastPointer(deepSelect) {
-  const nextPressed = Boolean(deepSelect);
-  if (state.layoutDeepSelectKeyPressed === nextPressed) {
-    return;
-  }
-
-  state.layoutDeepSelectKeyPressed = nextPressed;
-  if (
-    !state.active ||
-    state.selectionMode !== "layout" ||
-    state.dragSession ||
-    isPromptOpen() ||
-    isAdjustOpen() ||
-    !Number.isFinite(state.lastPointerClientX) ||
-    !Number.isFinite(state.lastPointerClientY)
-  ) {
-    return;
-  }
-
-  const element = document.elementFromPoint(state.lastPointerClientX, state.lastPointerClientY);
-  if (!(element instanceof Element) || isToolbarElement(element)) {
-    clearHover();
-    return;
-  }
-
-  const layoutSelectedTarget = findSelectedLayoutTargetForNode(element, {
-    deepSelect: nextPressed
-  });
-  const target =
-    layoutSelectedTarget ||
-    normalizeSelectableTarget(element, state.lastPointerClientX, state.lastPointerClientY);
-  if (!target) {
-    clearHover();
-    return;
-  }
-
+  const next = Boolean(deepSelect);
+  if (state.layoutDeepSelectKeyPressed === next) return;
+  state.layoutDeepSelectKeyPressed = next;
+  if (!state.active || state.selectionMode !== "layout" || state.dragSession || isPromptOpen() || isAdjustOpen() ||
+      !Number.isFinite(state.lastPointerClientX) || !Number.isFinite(state.lastPointerClientY)) return;
+  const el = document.elementFromPoint(state.lastPointerClientX, state.lastPointerClientY);
+  if (!(el instanceof Element) || isToolbarElement(el)) return clearHover();
+  const target = findSelectedLayoutTargetForNode(el, { deepSelect: next }) || normalizeSelectableTarget(el, state.lastPointerClientX, state.lastPointerClientY);
+  if (!target) return clearHover();
   setHover(target);
-  if (hasSelectedTarget(target)) {
-    setLayoutInsertHint(
-      getLayoutInsertHintForPointer(target, state.lastPointerClientX, state.lastPointerClientY)
-    );
-  } else {
-    setLayoutInsertHint(null);
-  }
+  setLayoutInsertHint(hasSelectedTarget(target) ? getLayoutInsertHintForPointer(target, state.lastPointerClientX, state.lastPointerClientY) : null);
 }
 
 function handlePointerMove(event) {
-  if (!state.active) {
-    return;
-  }
-
+  if (!state.active) return;
   updateLastPointerPosition(event.clientX, event.clientY);
   state.layoutDeepSelectKeyPressed = isLayoutDeepSelectEvent(event);
-
   updateHoveredNumberInput(event.target, event.altKey);
 
   if (state.fillPopoverDragSession) {
-    if (!state.fillPopoverDragSession.managedLocally) {
-      event.preventDefault();
-      updateFillPopoverDrag(event, false);
-    }
+    if (!state.fillPopoverDragSession.managedLocally) { event.preventDefault(); updateFillPopoverDrag(event, false); }
     return;
   }
-
-  if (state.numberDragSession) {
-    event.preventDefault();
-    updateNumberInputDrag(event);
-    return;
-  }
-
-  if (isPromptOpen()) {
-    return;
-  }
-
-  if (isAdjustOpen()) {
-    return;
-  }
-
+  if (state.numberDragSession) { event.preventDefault(); return updateNumberInputDrag(event); }
+  if (isPromptOpen() || isAdjustOpen()) return;
   if (state.selectionMode === "layout" && state.dragSession) {
     updateLayoutDragSession(event);
-    refreshHighlights();
-    return;
+    return refreshHighlights();
   }
+  if (isToolbarElement(event.target) || !EDIT_MODES.has(state.selectionMode)) return;
 
-  if (isToolbarElement(event.target)) {
-    return;
-  }
-
-  if (
-    state.selectionMode !== "select" &&
-    state.selectionMode !== "layout" &&
-    state.selectionMode !== "adjust"
-  ) {
-    return;
-  }
-
-  const layoutSelectedTarget =
-    state.selectionMode === "layout"
-      ? findSelectedLayoutTargetForNode(event.target, {
-          deepSelect: state.layoutDeepSelectKeyPressed
-        })
-      : null;
-  const target = layoutSelectedTarget || normalizeSelectableTarget(event.target, event.clientX, event.clientY);
-  if (!target) {
-    clearHover();
-    return;
-  }
-
+  const layoutTarget = state.selectionMode === "layout" ? findSelectedLayoutTargetForNode(event.target, { deepSelect: state.layoutDeepSelectKeyPressed }) : null;
+  const target = layoutTarget || normalizeSelectableTarget(event.target, event.clientX, event.clientY);
+  if (!target) return clearHover();
   setHover(target);
-
-  if (state.selectionMode === "layout" && hasSelectedTarget(target)) {
-    setLayoutInsertHint(getLayoutInsertHintForPointer(target, event.clientX, event.clientY));
-  } else {
-    setLayoutInsertHint(null);
-  }
+  setLayoutInsertHint(state.selectionMode === "layout" && hasSelectedTarget(target) ? getLayoutInsertHintForPointer(target, event.clientX, event.clientY) : null);
 }
 
 function handlePointerDown(event) {
-  if (!state.active || event.button !== 0) {
-    return;
-  }
-
+  if (!state.active || event.button !== 0) return;
   updateLastPointerPosition(event.clientX, event.clientY);
   state.layoutDeepSelectKeyPressed = isLayoutDeepSelectEvent(event);
 
-  const modeButton = event.target instanceof Element ? event.target.closest('#chat-context-picker-toolbar [data-action="set-mode"]') : null;
-  const toolbarButton = event.target instanceof Element ? event.target.closest("#chat-context-picker-toolbar [data-action]") : null;
+  const elTarget = event.target instanceof Element ? event.target : null;
+  const modeButton = elTarget?.closest('#chat-context-picker-toolbar [data-action="set-mode"]') || null;
+  const toolbarButton = elTarget?.closest("#chat-context-picker-toolbar [data-action]") || null;
 
   const numberInput = resolveNumberInputTarget(event.target);
   if (event.altKey && numberInput instanceof HTMLInputElement && beginNumberInputDrag(numberInput, event)) {
-    consumeInteractionEvent(event);
-    return;
+    return consumeInteractionEvent(event);
   }
-
   if (isPromptOpen()) {
-    const clickedInsidePrompt = Boolean(event.target?.closest?.(".chat-context-picker-prompt-popover"));
-    if (modeButton) {
-      savePromptChanges();
-      return;
-    }
-    if (!clickedInsidePrompt) {
+    if (modeButton) return savePromptChanges();
+    if (!event.target?.closest?.(".chat-context-picker-prompt-popover")) {
       consumeInteractionEvent(event);
       state.suppressClickUntil = Date.now() + 400;
       savePromptChanges();
-      return;
-    } else {
-      return;
     }
+    return;
   }
-
   if (isAdjustOpen()) {
-    const clickedInsideAdjust = Boolean(event.target?.closest?.(".chat-context-picker-adjust-popover"));
-    const clickedInsideSizeMenu = Boolean(event.target?.closest?.(".chat-context-picker-size-menu"));
-    const clickedInsideGapMenu = Boolean(event.target?.closest?.(".chat-context-picker-gap-menu"));
-    const clickedInsideFillPopover = Boolean(event.target?.closest?.(".chat-context-picker-fill-popover"));
-    const clickedInsideShadowPopover = Boolean(event.target?.closest?.(".chat-context-picker-shadow-popover"));
-    if (modeButton) {
-      closeAdjustPopover();
-      return;
-    }
-    if (clickedInsideAdjust || clickedInsideSizeMenu || clickedInsideGapMenu || clickedInsideFillPopover || clickedInsideShadowPopover) {
-      return;
-    }
+    if (modeButton) return closeAdjustPopover();
+    if (event.target?.closest?.(ADJUST_SURFACE_SELECTOR)) return;
     consumeInteractionEvent(event);
     state.suppressClickUntil = Date.now() + 400;
-    closeAdjustPopover();
-    return;
+    return closeAdjustPopover();
   }
-
   if (state.selectionMode === "layout") {
-    const layoutHandle =
-      event.target instanceof Element
-        ? event.target.closest(".chat-context-picker-overlay-layout-handle:not(.chat-context-picker-overlay-layout-handle-dragging)")
-        : null;
-    const handleIndex = Number(layoutHandle?.dataset.index);
-    if (layoutHandle && Number.isInteger(handleIndex)) {
+    const handle = elTarget?.closest(".chat-context-picker-overlay-layout-handle:not(.chat-context-picker-overlay-layout-handle-dragging)") || null;
+    const handleIndex = Number(handle?.dataset.index);
+    if (handle && Number.isInteger(handleIndex)) {
       consumeInteractionEvent(event);
       state.suppressClickUntil = Date.now() + 400;
-      startLayoutDrag(handleIndex, event, "selected-only");
-      return;
+      return startLayoutDrag(handleIndex, event, "selected-only");
     }
   }
-
   if (isToolbarElement(event.target)) {
-    if (modeButton || toolbarButton) {
-      event.preventDefault();
-    }
+    if (modeButton || toolbarButton) event.preventDefault();
     return;
   }
-
-  if (
-    state.selectionMode !== "select" &&
-    state.selectionMode !== "layout" &&
-    state.selectionMode !== "adjust"
-  ) {
-    return;
-  }
+  if (!EDIT_MODES.has(state.selectionMode)) return;
 
   if (state.selectionMode === "layout") {
-    const selectedContainingTarget = findSelectedLayoutTargetForNode(event.target, {
-      deepSelect: state.layoutDeepSelectKeyPressed
-    });
-    if (selectedContainingTarget) {
-      const index = state.selectedTargets.findIndex((item) => isSameTarget(item, selectedContainingTarget));
-      if (index >= 0) {
-        consumeInteractionEvent(event);
-        state.suppressClickUntil = Date.now() + 400;
-        startLayoutDrag(index, event, "free");
-        return;
-      }
+    const selected = findSelectedLayoutTargetForNode(event.target, { deepSelect: state.layoutDeepSelectKeyPressed });
+    const index = selected ? state.selectedTargets.findIndex((item) => isSameTarget(item, selected)) : -1;
+    if (index >= 0) {
+      consumeInteractionEvent(event);
+      state.suppressClickUntil = Date.now() + 400;
+      return startLayoutDrag(index, event, "free");
     }
   }
 
   const target = normalizeSelectableTarget(event.target, event.clientX, event.clientY);
-  if (!target) {
-    return;
-  }
-
+  if (!target) return;
   consumeInteractionEvent(event);
   state.suppressClickUntil = Date.now() + 400;
 
-  if (state.selectionMode === "adjust") {
-    toggleSelectionWithDirectEditor(target, "adjust");
-    return;
+  if (state.selectionMode === "adjust" || state.selectionMode === "select") {
+    return toggleSelectionWithDirectEditor(target, state.selectionMode);
   }
-
   if (state.selectionMode === "layout" && hasSelectedTarget(target)) {
     const index = state.selectedTargets.findIndex((item) => isSameTarget(item, target));
-    if (index >= 0) {
-      startLayoutDrag(index, event, "free");
-      return;
-    }
+    if (index >= 0) return startLayoutDrag(index, event, "free");
   }
-
-  if (state.selectionMode === "select") {
-    toggleSelectionWithDirectEditor(target, "select");
-    return;
-  }
-
   toggleTargetSelection(target);
 }
 
 function handlePointerUp(event) {
-  if (!state.active) {
-    return;
-  }
-
+  if (!state.active) return;
   updateLastPointerPosition(event.clientX, event.clientY);
-
   if (state.fillPopoverDragSession) {
-    if (!state.fillPopoverDragSession.managedLocally) {
-      consumeInteractionEvent(event);
-      finishFillPopoverDrag(event);
-    }
+    if (!state.fillPopoverDragSession.managedLocally) { consumeInteractionEvent(event); finishFillPopoverDrag(event); }
     return;
   }
-
-  if (state.numberDragSession) {
-    consumeInteractionEvent(event);
-    finishNumberInputDrag();
-    return;
-  }
-
+  if (state.numberDragSession) { consumeInteractionEvent(event); return finishNumberInputDrag(); }
   if (state.selectionMode === "layout" && state.dragSession) {
     consumeInteractionEvent(event);
     updateLayoutDragSession(event);
-    finishLayoutDrag(event);
-    return;
+    return finishLayoutDrag(event);
   }
-
-  if (isToolbarElement(event.target)) {
-    return;
-  }
-
-  if (
-    state.selectionMode !== "select" &&
-    state.selectionMode !== "layout" &&
-    state.selectionMode !== "adjust"
-  ) {
-    return;
-  }
-
-  const target = normalizeSelectableTarget(event.target, event.clientX, event.clientY);
-  if (!target) {
-    return;
-  }
-
+  if (isToolbarElement(event.target) || !EDIT_MODES.has(state.selectionMode)) return;
+  if (!normalizeSelectableTarget(event.target, event.clientX, event.clientY)) return;
   consumeInteractionEvent(event);
-
-  if (state.selectionMode !== "layout") {
-    return;
-  }
-
-  finishLayoutDrag(event);
+  if (state.selectionMode === "layout") finishLayoutDrag(event);
 }
 
 function updateLayoutDragSession(event) {
-  if (!state.dragSession) {
-    return null;
-  }
-
-  state.dragSession.clientX = event.clientX;
-  state.dragSession.clientY = event.clientY;
-  updateDragPreviewPosition(state.dragSession);
-
-  const dropPlan =
-    state.dragSession.dragMode === "selected-only"
-      ? getSelectedOnlyLayoutDropPlan(event.clientX, event.clientY, state.dragSession.draggedTarget)
-      : getLayoutDropPlan(event.clientX, event.clientY, state.dragSession.draggedTarget);
+  const s = state.dragSession;
+  if (!s) return null;
+  s.clientX = event.clientX;
+  s.clientY = event.clientY;
+  updateDragPreviewPosition(s);
+  const dropPlan = s.dragMode === "selected-only"
+    ? getSelectedOnlyLayoutDropPlan(event.clientX, event.clientY, s.draggedTarget)
+    : getLayoutDropPlan(event.clientX, event.clientY, s.draggedTarget);
   const dropTarget = dropPlan?.highlightTarget || null;
   const dropPosition = dropPlan?.position || null;
-  if (
-    !isSameTarget(dropTarget, state.dragSession.dropTarget) ||
-    dropPosition !== state.dragSession.dropPosition ||
-    dropPlan?.operation !== state.dragSession.dropPlan?.operation
-  ) {
-    state.dragSession.dropPlan = dropPlan;
-    state.dragSession.dropTarget = dropTarget;
-    state.dragSession.dropPosition = dropPosition;
+  if (!isSameTarget(dropTarget, s.dropTarget) || dropPosition !== s.dropPosition || dropPlan?.operation !== s.dropPlan?.operation) {
+    s.dropPlan = dropPlan;
+    s.dropTarget = dropTarget;
+    s.dropPosition = dropPosition;
   }
-  if (state.dragSession.dragMode === "free") {
-    moveLayoutPlaceholder(state.dragSession, dropPlan);
-  }
-
+  if (s.dragMode === "free") moveLayoutPlaceholder(s, dropPlan);
   return dropPlan;
 }
 
 function handleMouseEventShield(event) {
-  if (!state.active) {
-    return;
-  }
-
-  if (isToolbarElement(event.target) || isChatContextPickerUiNode(event.target)) {
-    return;
-  }
-
-  if (
-    Date.now() < state.suppressClickUntil ||
-    isPromptOpen() ||
-    isAdjustOpen() ||
-    state.selectionMode !== "browse"
-  ) {
+  if (!state.active || isToolbarElement(event.target) || isChatContextPickerUiNode(event.target)) return;
+  if (Date.now() < state.suppressClickUntil || isPromptOpen() || isAdjustOpen() || state.selectionMode !== "browse") {
     consumeInteractionEvent(event);
   }
 }
 
 function handleClick(event) {
-  if (!state.active) {
-    return;
-  }
-
-  if (isToolbarElement(event.target)) {
-    return;
-  }
-
-  if (Date.now() < state.suppressClickUntil) {
-    consumeInteractionEvent(event);
-    return;
-  }
-
-  if (isPromptOpen()) {
-    return;
-  }
-
-  if (state.selectionMode !== "select") {
-    return;
-  }
-
+  if (!state.active || isToolbarElement(event.target)) return;
+  if (Date.now() < state.suppressClickUntil) return consumeInteractionEvent(event);
+  if (isPromptOpen() || state.selectionMode !== "select") return;
   const target = normalizeSelectableTarget(event.target, event.clientX, event.clientY);
-  if (target && Date.now() < state.suppressClickUntil) {
-    consumeInteractionEvent(event);
-    return;
-  }
-
-  if (!target) {
-    return;
-  }
-
+  if (!target) return;
   consumeInteractionEvent(event);
   toggleTargetSelection(target);
 }
@@ -901,49 +494,55 @@ function consumeInteractionEvent(event) {
 }
 
 function handleViewportChange() {
-  const fillPopoverHasFocus =
-    state.fillPopover?.dataset.open === "true" &&
-    document.activeElement instanceof Element &&
-    state.fillPopover.contains(document.activeElement);
-
-  if (state.highlightsVisible) {
-    refreshHighlights();
-  }
-  if (!fillPopoverHasFocus && isAdjustOpen() && state.adjustTarget) {
-    positionAdjustPopover(state.adjustTarget);
-  }
-  if (!fillPopoverHasFocus && state.fillPopover?.dataset.open === "true" && state.adjustTarget) {
+  const fillHasFocus = state.fillPopover?.dataset.open === "true" && document.activeElement instanceof Element && state.fillPopover.contains(document.activeElement);
+  if (state.highlightsVisible) refreshHighlights();
+  if (!fillHasFocus && isAdjustOpen() && state.adjustTarget) positionAdjustPopover(state.adjustTarget);
+  if (!fillHasFocus && state.fillPopover?.dataset.open === "true" && state.adjustTarget) {
     state.fillPopoverAnchorRect = getFillPopoverAnchorRect();
     positionFillPopover(state.fillPopoverAnchorRect);
   }
   if (state.sizeMenu?.dataset.open === "true" && state.adjustTarget) {
-    const row =
-      state.sizeMenuProp === "height"
-        ? state.adjustControls?.heightRow
-        : state.adjustControls?.widthRow;
-    if (row) {
-      state.sizeMenuAnchorRect = row.getBoundingClientRect();
-    }
+    const row = state.sizeMenuProp === "height" ? state.adjustControls?.heightRow : state.adjustControls?.widthRow;
+    if (row) state.sizeMenuAnchorRect = row.getBoundingClientRect();
     positionSizeMenu(state.sizeMenuAnchorRect);
   }
   if (state.gapMenu?.dataset.open === "true" && state.adjustTarget) {
-    const row = state.adjustControls?.gapRow;
-    if (row) {
-      state.gapMenuAnchorRect = row.getBoundingClientRect();
-    }
+    if (state.adjustControls?.gapRow) state.gapMenuAnchorRect = state.adjustControls.gapRow.getBoundingClientRect();
     positionGapMenu(state.gapMenuAnchorRect);
   }
   if (state.shadowPopover?.dataset.open === "true" && state.adjustTarget) {
-    const row =
-      state.shadowPopoverOverlayIndex !== null
-        ? state.adjustPopover?.querySelector?.(`[data-adjust-row="shadow-overlay"][data-overlay-index="${state.shadowPopoverOverlayIndex}"]`)
-        : null;
-    if (row && !row.hidden) {
-      state.shadowPopoverAnchorRect = row.getBoundingClientRect();
-    }
+    const row = state.shadowPopoverOverlayIndex !== null
+      ? state.adjustPopover?.querySelector?.(`[data-adjust-row="shadow-overlay"][data-overlay-index="${state.shadowPopoverOverlayIndex}"]`)
+      : null;
+    if (row && !row.hidden) state.shadowPopoverAnchorRect = row.getBoundingClientRect();
     positionShadowPopover(state.shadowPopoverAnchorRect);
   }
 }
+
+// Coalesce burst scroll/resize events to a single animation frame.
+function scheduleViewportChange() {
+  if (typeof window.requestAnimationFrame !== "function") return handleViewportChange();
+  if (state.viewportRafId) return;
+  state.viewportRafId = window.requestAnimationFrame(() => {
+    state.viewportRafId = 0;
+    if (state.active) handleViewportChange();
+  });
+}
+
+const RUNTIME_WINDOW_LISTENERS = [
+  ["pointermove", handlePointerMove, true],
+  ["pointerdown", handlePointerDown, true],
+  ["pointerup", handlePointerUp, true],
+  ["pointercancel", handlePointerUp, true],
+  ["mousedown", handleMouseEventShield, true],
+  ["mouseup", handleMouseEventShield, true],
+  ["click", handleClick, true],
+  ["keydown", handleKeyDown, true],
+  ["keyup", handleKeyUp, true],
+  ["scroll", scheduleViewportChange, true],
+  ["resize", scheduleViewportChange, true],
+  ["blur", handleWindowBlur, false]
+];
 
 function activatePicker() {
   cleanupHoverLockArtifacts();
@@ -956,23 +555,16 @@ function activatePicker() {
   setListOpen(false);
   renderSelection();
   setSelectedHighlightsVisible(true);
-  window.addEventListener("pointermove", handlePointerMove, true);
-  window.addEventListener("pointerdown", handlePointerDown, true);
-  window.addEventListener("pointerup", handlePointerUp, true);
-  window.addEventListener("pointercancel", handlePointerUp, true);
-  window.addEventListener("mousedown", handleMouseEventShield, true);
-  window.addEventListener("mouseup", handleMouseEventShield, true);
-  window.addEventListener("click", handleClick, true);
-  window.addEventListener("keydown", handleKeyDown, true);
-  window.addEventListener("keyup", handleKeyUp, true);
-  window.addEventListener("scroll", handleViewportChange, true);
-  window.addEventListener("resize", handleViewportChange, true);
-  window.addEventListener("blur", handleWindowBlur);
+  RUNTIME_WINDOW_LISTENERS.forEach(([type, fn, capture]) => window.addEventListener(type, fn, capture));
   showToast(`已开启${MODE_LABELS[state.selectionMode]}`);
 }
 
 function deactivatePicker() {
   state.active = false;
+  if (state.viewportRafId && typeof window.cancelAnimationFrame === "function") {
+    window.cancelAnimationFrame(state.viewportRafId);
+    state.viewportRafId = 0;
+  }
   state.hoveredTarget = null;
   state.hoveredSelectedTarget = null;
   state.hierarchyChildMemory = new WeakMap();
@@ -989,158 +581,68 @@ function deactivatePicker() {
   clearNumberInputHoverState();
   cleanupDragSessionArtifacts(state.dragSession);
   state.dragSession = null;
-  window.removeEventListener("pointermove", handlePointerMove, true);
-  window.removeEventListener("pointerdown", handlePointerDown, true);
-  window.removeEventListener("pointerup", handlePointerUp, true);
-  window.removeEventListener("pointercancel", handlePointerUp, true);
-  window.removeEventListener("mousedown", handleMouseEventShield, true);
-  window.removeEventListener("mouseup", handleMouseEventShield, true);
-  window.removeEventListener("click", handleClick, true);
-  window.removeEventListener("keydown", handleKeyDown, true);
-  window.removeEventListener("keyup", handleKeyUp, true);
-  window.removeEventListener("scroll", handleViewportChange, true);
-  window.removeEventListener("resize", handleViewportChange, true);
-  window.removeEventListener("blur", handleWindowBlur);
-
-  if (state.toolbar) {
-    state.toolbar.dataset.hidden = "true";
-  }
-
+  RUNTIME_WINDOW_LISTENERS.forEach(([type, fn, capture]) => window.removeEventListener(type, fn, capture));
+  if (state.toolbar) state.toolbar.dataset.hidden = "true";
   discardPromptChanges();
   showToast("已关闭选择模式");
 }
 
 function isTextEntryTarget(target) {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-
-  if (target.closest('[contenteditable="true"]')) {
-    return true;
-  }
-
+  if (!(target instanceof Element)) return false;
+  if (target.closest('[contenteditable="true"]')) return true;
   const field = target.closest("textarea, input");
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) {
-    return false;
-  }
-
-  if (field instanceof HTMLTextAreaElement) {
-    return true;
-  }
-
-  return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(field.type);
+  if (field instanceof HTMLTextAreaElement) return true;
+  return field instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(field.type);
 }
 
 function handleKeyDown(event) {
-  if (!state.active) {
-    return;
-  }
-
+  if (!state.active) return;
   updateHoveredNumberInputFromPointerState(event.altKey || event.key === "Alt");
-  refreshLayoutHoverFromLastPointer(
-    event.metaKey || event.ctrlKey || event.key === "Meta" || event.key === "Control"
-  );
+  refreshLayoutHoverFromLastPointer(event.metaKey || event.ctrlKey || event.key === "Meta" || event.key === "Control");
 
-  if (
-    event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    (event.code === "KeyF" || event.key.toLowerCase() === "f") &&
-    !isTextEntryTarget(event.target)
-  ) {
-    consumeInteractionEvent(event);
-    togglePopupFreeze({ autoSwitchToEditMode: true });
-    return;
-  }
-
-  if (event.key === "Escape") {
-    event.preventDefault();
-    if (isPromptOpen()) {
-      discardPromptChanges();
-      return;
-    }
-    if (isAdjustOpen()) {
-      closeAdjustPopover();
-      return;
-    }
-    if (state.listOpen) {
-      setListOpen(false);
-    } else if (state.popupFreezeActive) {
-      setPopupFreezeActive(false);
-    } else {
-      deactivatePicker();
-    }
-    return;
-  }
-
-  const isCopyCommand = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c";
-  const isPasteCommand = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v";
-  const hasAdjustLayerSelection = isAdjustOpen() && state.adjustLayerSelectionKeys.length;
+  const keyLower = event.key.toLowerCase();
   const isEditingText = isTextEntryTarget(event.target);
 
-  if (isCopyCommand && hasAdjustLayerSelection) {
+  if (event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyF" || keyLower === "f") && !isEditingText) {
+    consumeInteractionEvent(event);
+    return togglePopupFreeze({ autoSwitchToEditMode: true });
+  }
+  if (event.key === "Escape") {
     event.preventDefault();
-    copyAdjustLayerSelection();
-    return;
+    if (isPromptOpen()) return discardPromptChanges();
+    if (isAdjustOpen()) return closeAdjustPopover();
+    if (state.listOpen) return setListOpen(false);
+    if (state.popupFreezeActive) return setPopupFreezeActive(false);
+    return deactivatePicker();
   }
 
-  if (isPasteCommand && hasAdjustLayerSelection && state.adjustLayerClipboard) {
-    event.preventDefault();
-    pasteAdjustLayerSelection();
-    return;
+  const hasMod = event.metaKey || event.ctrlKey;
+  const hasLayerSel = isAdjustOpen() && state.adjustLayerSelectionKeys.length;
+  if (hasMod && keyLower === "c") {
+    if (hasLayerSel) { event.preventDefault(); return copyAdjustLayerSelection(); }
+    if (state.selectedTargets.length) { event.preventDefault(); return copySelection(); }
   }
-
-  if (isCopyCommand && state.selectedTargets.length) {
+  if (hasMod && keyLower === "v" && hasLayerSel && state.adjustLayerClipboard) {
     event.preventDefault();
-    copySelection();
-    return;
+    return pasteAdjustLayerSelection();
   }
-
-  const isHierarchyNavigationKey =
-    event.key === "Enter" &&
-    !event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey;
-  if (
-    isHierarchyNavigationKey &&
-    (state.selectionMode === "select" ||
-      state.selectionMode === "layout" ||
-      state.selectionMode === "adjust") &&
-    state.selectedTargets.length > 0 &&
-    !isEditingText &&
-    !isPromptOpen() &&
-    !isAdjustOpen() &&
-    !isToolbarElement(event.target)
-  ) {
+  if (event.key === "Enter" && !event.altKey && !hasMod && EDIT_MODES.has(state.selectionMode) &&
+      state.selectedTargets.length > 0 && !isEditingText && !isPromptOpen() && !isAdjustOpen() && !isToolbarElement(event.target)) {
     event.preventDefault();
-    navigateSelectionHierarchy(event.shiftKey ? "parent" : "child");
-    return;
+    return navigateSelectionHierarchy(event.shiftKey ? "parent" : "child");
   }
-
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+  if (hasMod && keyLower === "z") {
     event.preventDefault();
-    if (event.shiftKey) {
-      redoSelectionHistory();
-    } else {
-      undoSelectionHistory();
-    }
+    return event.shiftKey ? redoSelectionHistory() : undoSelectionHistory();
   }
 }
 
 function handleKeyUp(event) {
-  if (!state.active) {
-    return;
-  }
-
+  if (!state.active) return;
   state.altKeyPressed = event.altKey && event.key !== "Alt";
   syncNumberInputReadyCursor();
-  const deepSelectStillPressed =
-    event.key === "Meta"
-      ? Boolean(event.ctrlKey)
-      : event.key === "Control"
-        ? Boolean(event.metaKey)
-        : Boolean(event.metaKey || event.ctrlKey);
-  refreshLayoutHoverFromLastPointer(deepSelectStillPressed);
+  const deepSelect = event.key === "Meta" ? Boolean(event.ctrlKey) : event.key === "Control" ? Boolean(event.metaKey) : Boolean(event.metaKey || event.ctrlKey);
+  refreshLayoutHoverFromLastPointer(deepSelect);
 }
 
 function handleWindowBlur() {
@@ -1149,13 +651,7 @@ function handleWindowBlur() {
 }
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message?.type !== "CHAT_CONTEXT_PICKER_TOGGLE") {
-    return;
-  }
-
-  if (state.active) {
-    deactivatePicker();
-  } else {
-    activatePicker();
-  }
+  if (message?.type !== "CHAT_CONTEXT_PICKER_TOGGLE") return;
+  if (state.active) deactivatePicker();
+  else activatePicker();
 });
