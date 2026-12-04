@@ -63,6 +63,16 @@ function getAdjustTargetElement(target) {
   return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility !== "hidden" ? el : mirror;
 }
 
+function getAdjustReadElement(target) {
+  const el = getAdjustTargetElement(target);
+  return typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(el) : el;
+}
+
+function getAdjustReadSizeElement(target) {
+  const el = getAdjustReadElement(target);
+  return el instanceof Element && isSvgResourceTarget(target) ? getSvgResourceRoot(el) || el : el;
+}
+
 function normalizeEffectType(type, fallback = "outer") {
   return EFFECT_TYPES.has(type) ? type : EFFECT_TYPES.has(fallback) ? fallback : "outer";
 }
@@ -160,14 +170,15 @@ const SIZE_LIMIT_KEYS = {
 };
 function parseAdjustSizeLimitKey(key) { return SIZE_LIMIT_KEYS[String(key || "").trim()] || null; }
 
-function getInlineSizeLimitValue(element, prop, mode) {
+function getInlineSizeLimitValue(element, prop, mode, readElement = null) {
   if (!(element instanceof Element)) return "";
   const normProp = prop === "height" ? "height" : "width";
   const normMode = mode === "min" ? "min" : "max";
   const styleProp = getAdjustSizeLimitProp(normProp, normMode);
   const inlineVal = String(element.style?.[styleProp] || "").trim().toLowerCase();
   if (inlineVal === "none" || inlineVal === "auto") return "";
-  const styles = window.getComputedStyle(element);
+  const readEl = readElement instanceof Element ? readElement : (typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(element) : element);
+  const styles = window.getComputedStyle(readEl);
   const extra = getAdjustBorderBoxExtra(styles, normProp);
   const resolveVal = (raw, allowFallbackParse) => {
     if (/^\d+(?:\.\d+)?px$/i.test(raw)) {
@@ -203,7 +214,8 @@ function applyAdjustFixedSize(target, element, prop, targetPx) {
   if (!(element instanceof Element)) return;
   const normProp = prop === "height" ? "height" : "width";
   const normTarget = Math.max(0, Math.round(clampNumber(targetPx, 0, 9999, 0)));
-  const extra = getAdjustBorderBoxExtra(window.getComputedStyle(element), normProp);
+  const readEl = typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(element) : element;
+  const extra = getAdjustBorderBoxExtra(window.getComputedStyle(readEl), normProp);
   element.style[normProp] = `${Math.max(0, Math.round(normTarget - extra))}px`;
 }
 
@@ -216,7 +228,8 @@ function isAdjustAspectRatioLocked(target) { return Boolean((findSelectedTarget(
 
 function measureElementAspectRatio(element) {
   if (!(element instanceof Element)) return 1;
-  const r = element.getBoundingClientRect();
+  const readEl = typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(element) : element;
+  const r = readEl.getBoundingClientRect();
   return r.width > 0 && r.height > 0 ? r.width / r.height : 1;
 }
 
@@ -784,7 +797,9 @@ function syncTargetEffectStateFromElement(target) {
     p.adjustShadowActiveLayer = p.adjustAddedOuterShadowLayers[0]?.type || "outer";
     return;
   }
-  applyComputedShadowStateToTarget(p, window.getComputedStyle(el));
+  const readEl = getAdjustReadElement(p);
+  if (!(readEl instanceof Element)) return;
+  applyComputedShadowStateToTarget(p, window.getComputedStyle(readEl));
 }
 
 function clearPendingAdjustShadowHydration() {
@@ -799,9 +814,10 @@ function scheduleAdjustShadowHydration(target) {
   state.adjustShadowHydrationTimer = window.setTimeout(() => {
     state.adjustShadowHydrationTimer = null;
     if (!state.adjustTarget || !isSameTarget(state.adjustTarget, p) || p.adjustShadowStateDirty) return;
-    const el = getAdjustTargetElement(p);
-    if (!(el instanceof Element)) return;
-    applyComputedShadowStateToTarget(p, window.getComputedStyle(el));
+    const readEl = getAdjustReadElement(p);
+    if (!(readEl instanceof Element)) return;
+    if (typeof isElementRenderedInViewport === "function" && !isElementRenderedInViewport(readEl)) return;
+    applyComputedShadowStateToTarget(p, window.getComputedStyle(readEl));
     setAdjustPromptBaselines(p);
     syncAdjustPopoverFromTarget(p);
     renderSelectionAndHighlights();
@@ -1166,6 +1182,7 @@ function applyAdjustableStyleSnapshot(element, snapshot) {
   if (snapshot.text?.node?.nodeType === Node.TEXT_NODE && snapshot.text.node.isConnected) {
     snapshot.text.node.textContent = snapshot.text.value || "";
   }
+  if (typeof syncPopupDetachedPreviewFromTarget === "function") syncPopupDetachedPreviewFromTarget();
 }
 
 function areStyleSnapshotsEqual(a, b) {
@@ -1445,7 +1462,7 @@ function unifyContainerItemSpacings({ targetGap = null, commit = false, sync = t
 
 function toggleAdjustItemSpacings() {
   if (!state.adjustTarget || isSvgResourceTarget(state.adjustTarget) || isTextAdjustTarget(state.adjustTarget)) return;
-  if (!measureContainerItemSpacings(getAdjustTargetElement(state.adjustTarget)).pairs.length) return;
+  if (!measureContainerItemSpacings(getAdjustReadElement(state.adjustTarget)).pairs.length) return;
   state.adjustItemSpacingsExpanded = !state.adjustItemSpacingsExpanded;
   state.adjustHoveredSpacingPairIndex = null;
   syncAdjustPopoverFromTarget(state.adjustTarget);
@@ -1455,7 +1472,7 @@ function toggleAdjustItemSpacings() {
 function syncAdjustItemSpacingsControls(target, values, { forceSyncFocused = false } = {}) {
   const { itemSpacingsToggle: toggle, itemSpacingsPanel: panel, itemSpacingsMeta: meta, itemSpacingsUnifyButton: unifyBtn, itemSpacingsGrid: grid } = state.adjustControls || {};
   if (!toggle || !panel || !grid) return;
-  const el = !target || isSvgResourceTarget(target) || isTextAdjustTarget(target) ? null : getAdjustTargetElement(target);
+  const el = !target || isSvgResourceTarget(target) || isTextAdjustTarget(target) ? null : getAdjustReadElement(target);
   const info = el instanceof Element ? measureContainerItemSpacings(el) : null;
   const canUse = Boolean(info && info.pairs.length > 0 && values.spacingMode === "gap");
   if (!canUse && state.adjustItemSpacingsExpanded) { state.adjustItemSpacingsExpanded = false; state.adjustHoveredSpacingPairIndex = null; }
@@ -1853,7 +1870,8 @@ function readComputedBorderState(element) {
   if (element.__chatContextPickerOutlineState?.border) {
     return cloneOutlineState(element.__chatContextPickerOutlineState.border);
   }
-  const styles = window.getComputedStyle(element);
+  const readEl = typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(element) : element;
+  const styles = window.getComputedStyle(readEl);
   const activeSide = ["Top", "Right", "Bottom", "Left"]
     .map((side) => ({
       width: styles[`border${side}Width`],
@@ -1925,8 +1943,9 @@ function buildRoundedRectSvgPath(width, height, inset, tl, tr, br, bl) {
 }
 
 function getElementBorderRadii(element) {
-  const styles = window.getComputedStyle(element);
-  const rect = element.getBoundingClientRect();
+  const readEl = typeof resolveLiveRenderedElement === "function" ? resolveLiveRenderedElement(element) : element;
+  const styles = window.getComputedStyle(readEl);
+  const rect = readEl.getBoundingClientRect();
   const basis = Math.min(rect.width || 0, rect.height || 0);
   return {
     tl: parseLengthValue(styles.borderTopLeftRadius, basis, 0),
@@ -2479,9 +2498,10 @@ function getParentFlexContext(element) {
 function getAdjustSizeMode(target, prop, cached = null) {
   const element = getAdjustSizeTargetElement(target);
   if (!(element instanceof Element)) return "fixed";
-  const styles = cached?.styles || window.getComputedStyle(element);
-  const rect = cached?.rect || element.getBoundingClientRect();
-  const parentContext = cached?.parentContext || getParentFlexContext(element);
+  const readElement = getAdjustReadSizeElement(target) || element;
+  const styles = cached?.styles || window.getComputedStyle(readElement);
+  const rect = cached?.rect || readElement.getBoundingClientRect();
+  const parentContext = cached?.parentContext || getParentFlexContext(readElement);
   const isW = prop === "width";
   const inlineValue = isW ? element.style.width : element.style.height;
   const inlineMin = isW ? element.style.minWidth : element.style.minHeight;
@@ -2511,19 +2531,56 @@ function getAdjustSizeMode(target, prop, cached = null) {
 
 function getAdjustValues(target) {
   const element = getAdjustTargetElement(target);
+  const readElement = getAdjustReadElement(target) || element;
   const sizeElement = getAdjustSizeTargetElement(target) || element;
-  const styles = window.getComputedStyle(element);
-  const rect = element.getBoundingClientRect();
-  const sizeStyles = sizeElement === element ? styles : window.getComputedStyle(sizeElement);
-  const sizeRect = sizeElement === element ? rect : sizeElement.getBoundingClientRect();
-  const sizeCache = { styles: sizeStyles, rect: sizeRect, parentContext: getParentFlexContext(sizeElement) };
+  const readSizeElement = getAdjustReadSizeElement(target) || readElement;
+  const rawStyles = window.getComputedStyle(readElement);
+  const rawRect = readElement.getBoundingClientRect();
+  const snap = target?.persistedSnapshot || null;
+  const hasLiveRect = Boolean(rawRect && rawRect.width > 0 && rawRect.height > 0);
+  const rect = hasLiveRect
+    ? rawRect
+    : snap?.rect && snap.rect.width > 0 && snap.rect.height > 0
+      ? { left: snap.rect.x, top: snap.rect.y, right: snap.rect.x + snap.rect.width, bottom: snap.rect.y + snap.rect.height, width: snap.rect.width, height: snap.rect.height, x: snap.rect.x, y: snap.rect.y }
+      : rawRect;
+  const styles = hasLiveRect || !snap?.style
+    ? rawStyles
+    : {
+        ...snap.style,
+        display: rawStyles.display || snap.style.display || "",
+        flexDirection: rawStyles.flexDirection || "",
+        flexWrap: rawStyles.flexWrap || "",
+        justifyContent: rawStyles.justifyContent || "",
+        alignItems: rawStyles.alignItems || "",
+        alignContent: rawStyles.alignContent || "",
+        gap: rawStyles.gap || "",
+        columnGap: rawStyles.columnGap || "",
+        rowGap: rawStyles.rowGap || "",
+        boxShadow: rawStyles.boxShadow || snap.style.boxShadow || "none",
+        color: rawStyles.color || snap.style.color || "",
+        backgroundColor: rawStyles.backgroundColor || snap.style.backgroundColor || "",
+        backgroundImage: rawStyles.backgroundImage || snap.style.backgroundImage || "none",
+        fontSize: rawStyles.fontSize || snap.style.fontSize || "",
+        fontWeight: rawStyles.fontWeight || snap.style.fontWeight || "",
+        lineHeight: rawStyles.lineHeight || "",
+        textAlign: rawStyles.textAlign || "",
+        borderRadius: rawStyles.borderRadius || snap.style.borderRadius || "",
+        borderTopLeftRadius: rawStyles.borderTopLeftRadius || snap.style.borderRadius || "",
+        borderTopRightRadius: rawStyles.borderTopRightRadius || snap.style.borderRadius || "",
+        borderBottomRightRadius: rawStyles.borderBottomRightRadius || snap.style.borderRadius || "",
+        borderBottomLeftRadius: rawStyles.borderBottomLeftRadius || snap.style.borderRadius || "",
+        opacity: rawStyles.opacity || "1"
+      };
+  const sizeStyles = readSizeElement === readElement ? styles : window.getComputedStyle(readSizeElement);
+  const sizeRect = readSizeElement === readElement ? rect : readSizeElement.getBoundingClientRect();
+  const sizeCache = { styles: sizeStyles, rect: sizeRect, parentContext: getParentFlexContext(readSizeElement) };
   const isFlex = styles.display === "flex" || styles.display === "inline-flex";
-  const isColumn = styles.flexDirection.startsWith("column");
+  const isColumn = (styles.flexDirection || "").startsWith("column");
   const isWrap = isFlex && (styles.flexWrap === "wrap" || styles.flexWrap === "wrap-reverse");
   const rawGap = parsePixelValue(styles.gap, 0);
   const columnGap = parsePixelValue(styles.columnGap, rawGap);
   const rowGap = parsePixelValue(styles.rowGap, rawGap);
-  const fillInfo = getAdjustFillInfo(styles, element);
+  const fillInfo = getAdjustFillInfo(styles, readElement);
   const shadowLayers = getShadowLayers(styles.boxShadow);
   const fontSize = parsePixelValue(styles.fontSize);
   const textColor = parseAdjustColor(styles.color);
@@ -2562,13 +2619,13 @@ function getAdjustValues(target) {
     width: getAdjustResolvedSizeValue(sizeElement, sizeStyles, sizeRect, "width", widthMode),
     widthMode,
     widthBaseMode,
-    minWidth: getInlineSizeLimitValue(sizeElement, "width", "min", target),
-    maxWidth: getInlineSizeLimitValue(sizeElement, "width", "max", target),
+    minWidth: getInlineSizeLimitValue(sizeElement, "width", "min", readSizeElement),
+    maxWidth: getInlineSizeLimitValue(sizeElement, "width", "max", readSizeElement),
     height: getAdjustResolvedSizeValue(sizeElement, sizeStyles, sizeRect, "height", heightMode),
     heightMode,
     heightBaseMode,
-    minHeight: getInlineSizeLimitValue(sizeElement, "height", "min", target),
-    maxHeight: getInlineSizeLimitValue(sizeElement, "height", "max", target),
+    minHeight: getInlineSizeLimitValue(sizeElement, "height", "min", readSizeElement),
+    maxHeight: getInlineSizeLimitValue(sizeElement, "height", "max", readSizeElement),
     gap: isWrap ? (isColumn ? rowGap : columnGap) : rawGap,
     crossGap: isColumn ? columnGap : rowGap,
     rowGap,
@@ -2647,7 +2704,7 @@ function physicalPositionToFlex(value) {
 }
 
 function getAdjustGapMode(target, cachedStyles = null) {
-  const element = getAdjustTargetElement(target);
+  const element = getAdjustReadElement(target);
   if (!(element instanceof Element)) return "gap";
   const justifyContent = (cachedStyles || window.getComputedStyle(element)).justifyContent || "";
   if (justifyContent === "space-between") return "auto";
@@ -2931,7 +2988,7 @@ function getAdjustPromptText(target) {
   const horizontalLabel = { left: "左", center: "中", right: "右" }[physicalAlignment.horizontal] || physicalAlignment.horizontal;
   const verticalLabel = { top: "上", center: "中", bottom: "下" }[physicalAlignment.vertical] || physicalAlignment.vertical;
   const persistedTarget = ensureAdjustLayerState(target, values);
-  const spacingInfo = !isTextTarget && !isResourceTarget ? measureContainerItemSpacings(getAdjustTargetElement(persistedTarget)) : null;
+  const spacingInfo = !isTextTarget && !isResourceTarget ? measureContainerItemSpacings(getAdjustReadElement(persistedTarget)) : null;
   const itemSpacingsPromptLine = buildAdjustItemSpacingsPromptLine(persistedTarget);
   const mainSpacingLabel = values.spacingMode === "auto"
     ? "Auto（space between）"
@@ -4139,7 +4196,8 @@ function applyAdjustGapMode(mode, { commit = false } = {}) {
   const currentValues = getAdjustValues(state.adjustTarget);
   const persistedTarget = ensureAdjustLayerState(state.adjustTarget, currentValues);
   if (!state.adjustStyleBaseline) state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
-  if (!/flex/.test(window.getComputedStyle(element).display)) {
+  const readEl = getAdjustReadElement(state.adjustTarget) || element;
+  if (!/flex/.test(window.getComputedStyle(readEl).display)) {
     element.style.display = "flex";
     if (!element.style.flexDirection) element.style.flexDirection = "row";
   }
@@ -4183,14 +4241,15 @@ function applyAdjustSizeMode(prop, mode, { commit = false, sync = true } = {}) {
   const normalizedProp = prop === "height" ? "height" : "width";
   const isW = normalizedProp === "width";
   const rawMode = String(mode || "").trim();
-  const rect = element.getBoundingClientRect();
-  const parentContext = getParentFlexContext(element);
+  const readEl = getAdjustReadSizeElement(state.adjustTarget) || element;
+  const rect = readEl.getBoundingClientRect();
+  const parentContext = getParentFlexContext(readEl);
   const isMainAxis = (isW && parentContext.direction === "row") || (!isW && parentContext.direction === "column");
   const currentPx = Math.max(0, Math.round(isW ? rect.width : rect.height));
   if (!state.adjustStyleBaseline) state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
 
   if (isAdjustSizeLimitMode(rawMode)) {
-    const existingLimit = getInlineSizeLimitValue(element, normalizedProp, rawMode);
+    const existingLimit = getInlineSizeLimitValue(element, normalizedProp, rawMode, readEl);
     applyAdjustSizeLimit(getAdjustSizeLimitProp(normalizedProp, rawMode), existingLimit !== "" ? parsePixelValue(existingLimit, 0) : currentPx, { commit, sync });
     return;
   }
@@ -4462,7 +4521,7 @@ function syncAdjustPopoverFromTarget(target, { forceSyncFocused = false } = {}) 
   syncAdjustInputValue(c.opacity, values.opacity, { force: forceSyncFocused });
 
   if (c.gap) {
-    const targetElement = getAdjustTargetElement(persistedTarget);
+    const targetElement = getAdjustReadElement(persistedTarget);
     const spacingInfo = !isResourceTarget && !isTextTarget && targetElement instanceof Element ? measureContainerItemSpacings(targetElement) : null;
     const isMixedGap = values.spacingMode === "gap" && Boolean(spacingInfo?.hasMixedSpacing);
     const gapDisplayValue = isMixedGap
@@ -4519,7 +4578,7 @@ function syncAdjustPopoverFromTarget(target, { forceSyncFocused = false } = {}) 
 
 function positionAdjustPopover(target, anchorRect = null) {
   if (!state.adjustPopover) return;
-  const rect = mergeRects(getTargetClientRects(target)) || getAdjustTargetElement(target).getBoundingClientRect();
+  const rect = mergeRects(getTargetClientRects(target)) || getAdjustReadElement(target).getBoundingClientRect();
   const w = Math.min(state.adjustPopover.offsetWidth || 320, window.innerWidth - 32);
   const h = Math.min(state.adjustPopover.offsetHeight || 680, window.innerHeight - 32);
   const placement = getNonOverlappingPopoverPosition(rect, w, h, { desiredTop: (anchorRect || rect).top - 8, desiredLeft: rect.left });
@@ -4633,8 +4692,9 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
   const persistedTarget = ensureAdjustLayerState(state.adjustTarget, currentValues);
   if (!state.adjustStyleBaseline) state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
 
-  const wasFlex = /flex/.test(window.getComputedStyle(element).display);
-  const beforeSpacing = !wasFlex ? measureContainerItemSpacings(element) : null;
+  const readEl = getAdjustReadElement(state.adjustTarget) || element;
+  const wasFlex = /flex/.test(window.getComputedStyle(readEl).display);
+  const beforeSpacing = !wasFlex ? measureContainerItemSpacings(readEl) : null;
   if (!wasFlex) {
     element.style.display = "flex";
     if (!element.style.flexDirection) element.style.flexDirection = beforeSpacing?.axis === "vertical" ? "column" : "row";
@@ -4642,7 +4702,7 @@ function applyAdjustAlignment(horizontal, vertical, { commit = false } = {}) {
   }
 
   const isWrapped = currentValues.layoutWrap === true;
-  const direction = window.getComputedStyle(element).flexDirection.startsWith("column") ? "column" : "row";
+  const direction = (element.style.flexDirection || window.getComputedStyle(readEl).flexDirection || "").startsWith("column") ? "column" : "row";
   if (currentValues.spacingMode === "gap") {
     persistedTarget.adjustStoredGap = currentValues.gap;
   } else {
@@ -4669,16 +4729,17 @@ function applyAdjustSizeLimit(limitKey, rawValue, { commit = false, sync = true,
   if (!(element instanceof Element) || !limit) return;
   if (!state.adjustStyleBaseline) state.adjustStyleBaseline = captureCurrentAdjustStyleBaseline(element);
 
+  const readEl = getAdjustReadSizeElement(state.adjustTarget) || element;
   if (String(rawValue ?? "").trim() === "") {
     element.style[limit.styleProp] = "";
-    const computed = String(window.getComputedStyle(element)?.[limit.styleProp] || "").trim().toLowerCase();
+    const computed = String(window.getComputedStyle(readEl)?.[limit.styleProp] || "").trim().toLowerCase();
     if (limit.mode === "min") {
       if (/^\d+(?:\.\d+)?px$/i.test(computed) && Number.parseFloat(computed) > 0) element.style[limit.styleProp] = "0px";
     } else if (/^\d+(?:\.\d+)?px$/i.test(computed)) {
       element.style[limit.styleProp] = "none";
     }
   } else {
-    const extra = getAdjustBorderBoxExtra(window.getComputedStyle(element), limit.prop);
+    const extra = getAdjustBorderBoxExtra(window.getComputedStyle(readEl), limit.prop);
     element.style[limit.styleProp] = `${Math.max(0, Math.round(Math.max(0, Math.round(clampNumber(rawValue, 0, 9999, 0))) - extra))}px`;
   }
 

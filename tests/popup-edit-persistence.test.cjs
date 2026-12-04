@@ -756,3 +756,145 @@ test("preserves detached popup targets through undo/redo and auto-rebinds when p
   assert.equal(rebound.promptText, "改为蓝色高亮");
   assert.equal(reopened.item.style.backgroundColor, "rgb(219, 234, 254)");
 });
+
+test("isolates focusin and focusout events on picker surfaces so host popovers do not dismiss", () => {
+  const ctx = createDomSandbox();
+  bootPickerInSandbox(ctx);
+
+  const surface = new ctx.FakeElement("div", { classes: ["chat-context-picker-adjust-popover"] });
+  const button = new ctx.FakeElement("button");
+  surface.appendChild(button);
+  ctx.document.documentElement.appendChild(surface);
+  ctx.isolatePickerSurfaceEvents(surface);
+
+  let hostFocusEvents = 0;
+  ctx.document.addEventListener("focusin", () => {
+    hostFocusEvents += 1;
+  }, false);
+  ctx.document.addEventListener("focusout", () => {
+    hostFocusEvents += 1;
+  }, false);
+
+  ctx.dispatchEvent(button, { type: "focusin" });
+  ctx.dispatchEvent(button, { type: "focusout" });
+  assert.equal(hostFocusEvents, 0);
+});
+
+test("reads live geometry and computed styles from detached popup preview instead of collapsing to zeros", () => {
+  const ctx = createDomSandbox();
+  bootPickerInSandbox(ctx);
+
+  const menu = new ctx.FakeElement("div", {
+    id: "browser-menu",
+    classes: ["dropdown-menu"],
+    attrs: { role: "menu" },
+    computedStyle: { position: "fixed", zIndex: "1000", display: "flex", flexDirection: "column", backgroundColor: "rgb(255, 255, 255)" },
+    rect: { left: 360, top: 100, right: 860, bottom: 420, width: 500, height: 320, x: 360, y: 100 }
+  });
+  const item = new ctx.FakeElement("div", {
+    classes: ["menu-item"],
+    attrs: { role: "menuitem" },
+    computedStyle: {
+      display: "flex",
+      flexDirection: "row",
+      gap: "10px",
+      paddingTop: "8px",
+      paddingRight: "12px",
+      paddingBottom: "8px",
+      paddingLeft: "12px",
+      marginTop: "2px",
+      marginRight: "4px",
+      marginBottom: "2px",
+      marginLeft: "4px",
+      borderRadius: "8px",
+      borderTopLeftRadius: "8px",
+      borderTopRightRadius: "8px",
+      borderBottomRightRadius: "8px",
+      borderBottomLeftRadius: "8px",
+      opacity: "1",
+      color: "rgb(20, 20, 19)",
+      backgroundColor: "rgba(20, 20, 19, 0.06)"
+    },
+    rect: { left: 372, top: 200, right: 848, bottom: 240, width: 476, height: 40, x: 372, y: 200 }
+  });
+  item.appendChild(new ctx.FakeTextNode("添加浏览器标签页"));
+  menu.appendChild(item);
+  ctx.document.body.appendChild(menu);
+
+  const target = ctx.addTargetSelection(ctx.createElementTarget(item));
+  ctx.state.adjustTarget = target;
+  ctx.beginPopupEditGuard(target);
+
+  // Unmount host popup (just like Radix/Floating UI dismissing on outside click/focus)
+  menu.remove();
+  ctx.checkPopupEditGuardState();
+  assert.equal(item.isConnected, false);
+  assert.equal(ctx.state.popupEditGuard.preview.mounted, true);
+
+  // Detached original element returns empty computed styles, but getAdjustValues must read from live preview clone
+  const values = ctx.getAdjustValues(target);
+  assert.equal(values.layoutDirection, "row");
+  assert.equal(values.width, 476);
+  assert.equal(values.height, 40);
+  assert.equal(values.gap, 10);
+  assert.equal(values.paddingHorizontal, 12);
+  assert.equal(values.paddingVertical, 8);
+  assert.equal(values.marginHorizontal, 4);
+  assert.equal(values.marginVertical, 2);
+  assert.equal(values.borderRadius, 8);
+  assert.equal(values.opacity, 100);
+
+  // Editing styles on detached target mirrors to preview, updates getAdjustValues, and reverts cleanly on undo
+  const baseline = ctx.captureAdjustableStyleSnapshot(item);
+  item.style.paddingLeft = "20px";
+  item.style.paddingRight = "20px";
+  item.style.borderRadius = "14px";
+  ctx.syncPopupDetachedPreviewFromTarget();
+
+  const updated = ctx.getAdjustValues(target);
+  assert.equal(updated.paddingHorizontal, 20);
+  assert.equal(updated.borderRadius, 14);
+  assert.equal(ctx.state.popupEditGuard.preview.previewTargetElement.style.paddingLeft, "20px");
+  assert.equal(ctx.state.popupEditGuard.preview.previewTargetElement.style.borderRadius, "14px");
+
+  // Prompt text reflects real non-zero values and updated edits
+  const promptText = ctx.getAdjustPromptText(target);
+  assert.match(promptText, /布局：横向/);
+  assert.match(promptText, /476px.*40px/);
+  assert.match(promptText, /间距 10px/);
+  assert.match(promptText, /内边距 上8px 右20px 下8px 左20px/);
+  assert.match(promptText, /圆角 14px/);
+
+  // Undo restores both target inline styles and preview clone back to baseline
+  ctx.applyAdjustableStyleSnapshot(item, baseline);
+  const reverted = ctx.getAdjustValues(target);
+  assert.equal(reverted.paddingHorizontal, 12);
+  assert.equal(reverted.borderRadius, 8);
+
+  ctx.endPopupEditGuard();
+});
+
+test("mounts detached preview when popup is hidden via ancestor display:none", () => {
+  const ctx = createDomSandbox();
+  bootPickerInSandbox(ctx);
+
+  const portal = new ctx.FakeElement("div", { id: "portal-wrapper" });
+  const { menu, item } = createPopupMenu(ctx);
+  menu.remove();
+  portal.appendChild(menu);
+  ctx.document.body.appendChild(portal);
+
+  const target = ctx.addTargetSelection(ctx.createElementTarget(item));
+  ctx.state.adjustTarget = target;
+  ctx.beginPopupEditGuard(target);
+
+  // Host hides an ancestor wrapper so item stays connected but collapses to 0x0
+  item._rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 };
+  ctx.checkPopupEditGuardState();
+
+  assert.equal(ctx.state.popupEditGuard.preview.mounted, true);
+  const values = ctx.getAdjustValues(target);
+  assert.equal(values.width, 184);
+  assert.equal(values.height, 36);
+  ctx.endPopupEditGuard();
+});

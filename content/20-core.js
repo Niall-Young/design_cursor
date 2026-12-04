@@ -319,6 +319,37 @@ function resolveElementChildIndexPath(root, path) {
   return current;
 }
 
+function isElementRenderedInViewport(element) {
+  if (!(element instanceof Element) || !element.isConnected) return false;
+  const rect = element.getBoundingClientRect?.();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+  const styles = typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+  return !styles || (styles.display !== "none" && styles.visibility !== "hidden");
+}
+
+function capturePreviewElementBaseline(element) {
+  const self = {};
+  if (typeof ADJUSTABLE_STYLE_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_STYLE_PROPS)) {
+    ADJUSTABLE_STYLE_PROPS.forEach((prop) => { self[prop] = element.style?.[prop] || ""; });
+  }
+  const outlineVars = {};
+  if (typeof OUTLINE_CSS_VARS !== "undefined" && Array.isArray(OUTLINE_CSS_VARS)) {
+    OUTLINE_CSS_VARS.forEach((v) => { outlineVars[v] = element.style?.getPropertyValue?.(v) || ""; });
+  }
+  const outlineAttrs = {};
+  if (typeof OUTLINE_DATA_ATTRS !== "undefined" && Array.isArray(OUTLINE_DATA_ATTRS)) {
+    OUTLINE_DATA_ATTRS.forEach((attr) => { outlineAttrs[attr] = element.dataset?.[attr] || ""; });
+  }
+  const children = typeof ADJUSTABLE_CHILD_MARGIN_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_CHILD_MARGIN_PROPS)
+    ? [...element.children].map((child) => {
+        const map = {};
+        ADJUSTABLE_CHILD_MARGIN_PROPS.forEach((prop) => { map[prop] = child.style?.[prop] || ""; });
+        return map;
+      })
+    : [];
+  return { self, outlineVars, outlineAttrs, children };
+}
+
 function createDetachedPopupPreview(popupRoot, targetElement) {
   if (!(popupRoot instanceof Element) || !(targetElement instanceof Element)) return null;
   const rect = popupRoot.getBoundingClientRect?.();
@@ -326,13 +357,17 @@ function createDetachedPopupPreview(popupRoot, targetElement) {
   const targetPath = getElementChildIndexPath(popupRoot, targetElement);
   const clone = popupRoot.cloneNode(true);
   if (!(clone instanceof Element)) return null;
-  copyComputedStyleTree(popupRoot, clone);
+  copyComputedStyleTree(popupRoot, clone, targetPath);
 
+  const rootStyles = typeof window.getComputedStyle === "function" ? window.getComputedStyle(popupRoot) : null;
+  const isFixed = rootStyles?.position === "fixed";
   const wrapper = document.createElement("div");
   wrapper.className = "chat-context-picker-detached-preview";
   wrapper.dataset.chatContextPickerUi = "true";
   Object.assign(wrapper.style, {
-    position: "absolute", left: `${rect.left + window.scrollX}px`, top: `${rect.top + window.scrollY}px`,
+    position: isFixed ? "fixed" : "absolute",
+    left: `${isFixed ? rect.left : rect.left + window.scrollX}px`,
+    top: `${isFixed ? rect.top : rect.top + window.scrollY}px`,
     width: `${rect.width}px`, height: `${rect.height}px`, margin: "0", padding: "0", border: "0",
     pointerEvents: "none", overflow: "visible", zIndex: "2147483644"
   });
@@ -341,15 +376,64 @@ function createDetachedPopupPreview(popupRoot, targetElement) {
     transform: "none", pointerEvents: "none", boxSizing: "border-box", width: `${rect.width}px`, height: `${rect.height}px`
   });
   wrapper.appendChild(clone);
-  return { wrapper, clone, previewTargetElement: (targetPath && resolveElementChildIndexPath(clone, targetPath)) || clone, mounted: false };
+  const previewTargetElement = (targetPath && resolveElementChildIndexPath(clone, targetPath)) || clone;
+  return {
+    wrapper,
+    clone,
+    previewTargetElement,
+    baseline: capturePreviewElementBaseline(previewTargetElement),
+    mounted: false
+  };
 }
 
 function syncPopupDetachedPreviewFromTarget() {
   const guard = state.popupEditGuard;
   if (!guard?.preview?.mounted || !(guard.preview.previewTargetElement instanceof Element) || !(guard.targetElement instanceof Element)) return;
+  const previewEl = guard.preview.previewTargetElement;
+  const targetEl = guard.targetElement;
+  const baseline = guard.preview.baseline || { self: {}, outlineVars: {}, outlineAttrs: {}, children: [] };
   if (typeof ADJUSTABLE_STYLE_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_STYLE_PROPS)) {
     ADJUSTABLE_STYLE_PROPS.forEach((prop) => {
-      if (guard.targetElement.style?.[prop]) guard.preview.previewTargetElement.style[prop] = guard.targetElement.style[prop];
+      previewEl.style[prop] = baseline.self[prop] || "";
+    });
+    ADJUSTABLE_STYLE_PROPS.forEach((prop) => {
+      const val = targetEl.style?.[prop];
+      if (!val) return;
+      previewEl.style[prop] = val;
+      if (prop === "borderRadius") {
+        ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"].forEach((corner) => {
+          if (!targetEl.style?.[corner]) previewEl.style[corner] = val;
+        });
+      } else if (prop === "gap") {
+        ["rowGap", "columnGap"].forEach((side) => {
+          if (!targetEl.style?.[side]) previewEl.style[side] = val;
+        });
+      }
+    });
+  }
+  if (typeof OUTLINE_CSS_VARS !== "undefined" && Array.isArray(OUTLINE_CSS_VARS)) {
+    OUTLINE_CSS_VARS.forEach((v) => {
+      const next = targetEl.style?.getPropertyValue?.(v) || baseline.outlineVars[v] || "";
+      if (next) previewEl.style?.setProperty?.(v, next);
+      else previewEl.style?.removeProperty?.(v);
+    });
+  }
+  if (typeof OUTLINE_DATA_ATTRS !== "undefined" && Array.isArray(OUTLINE_DATA_ATTRS) && previewEl.dataset) {
+    OUTLINE_DATA_ATTRS.forEach((attr) => {
+      const next = targetEl.dataset?.[attr] || baseline.outlineAttrs[attr] || "";
+      if (next) previewEl.dataset[attr] = next;
+      else delete previewEl.dataset[attr];
+    });
+  }
+  if (typeof ADJUSTABLE_CHILD_MARGIN_PROPS !== "undefined" && Array.isArray(ADJUSTABLE_CHILD_MARGIN_PROPS)) {
+    const previewChildren = previewEl.children;
+    [...targetEl.children].forEach((child, i) => {
+      const previewChild = previewChildren?.[i];
+      if (!(previewChild instanceof Element)) return;
+      const childBase = baseline.children[i] || {};
+      ADJUSTABLE_CHILD_MARGIN_PROPS.forEach((prop) => {
+        previewChild.style[prop] = child.style?.[prop] || childBase[prop] || "";
+      });
     });
   }
 }
@@ -359,6 +443,19 @@ function ensureDetachedPopupPreviewMounted(guard) {
   document.documentElement.appendChild(guard.preview.wrapper);
   guard.preview.mounted = true;
   syncPopupDetachedPreviewFromTarget();
+  if (state.highlightsVisible && typeof refreshHighlights === "function") refreshHighlights();
+}
+
+function resolveLiveRenderedElement(element) {
+  if (!(element instanceof Element)) return element;
+  if (isElementRenderedInViewport(element)) return element;
+  const guard = state.popupEditGuard;
+  if (guard?.targetElement === element && guard?.preview?.previewTargetElement instanceof Element) {
+    if (!guard.preview.mounted) ensureDetachedPopupPreviewMounted(guard);
+    else syncPopupDetachedPreviewFromTarget();
+    return guard.preview.previewTargetElement;
+  }
+  return element;
 }
 
 function checkPopupEditGuardState() {
@@ -366,10 +463,10 @@ function checkPopupEditGuardState() {
   if (!guard) return;
   const { targetElement, popupRoot } = guard;
   if (!targetElement.isConnected) return ensureDetachedPopupPreviewMounted(guard);
-  const rect = targetElement.getBoundingClientRect?.();
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
+  if (!isElementRenderedInViewport(targetElement)) {
     const pinTarget = popupRoot?.isConnected ? popupRoot : targetElement;
     if (!guard.pinnedEntry && pinTarget.isConnected) guard.pinnedEntry = pinPopupElementVisibility(pinTarget);
+    if (!isElementRenderedInViewport(targetElement)) ensureDetachedPopupPreviewMounted(guard);
   }
 }
 
@@ -513,16 +610,39 @@ function handleHoverLockLeaveEvent(event) {
   event.stopImmediatePropagation?.();
 }
 
-function copyComputedStyleTree(sourceRoot, cloneRoot) {
+function copyComputedStyleNode(source, clone) {
+  if (!(source instanceof Element) || !(clone instanceof Element)) return;
+  const styles = window.getComputedStyle(source);
+  for (let i = 0; i < styles.length; i += 1) {
+    const prop = styles[i];
+    clone.style.setProperty(prop, styles.getPropertyValue(prop), styles.getPropertyPriority(prop));
+  }
+}
+
+function copyComputedStyleTree(sourceRoot, cloneRoot, priorityPath = null) {
+  const visited = new WeakSet();
+  const applyNode = (source, clone) => {
+    if (!(source instanceof Element) || !(clone instanceof Element) || visited.has(source)) return false;
+    visited.add(source);
+    copyComputedStyleNode(source, clone);
+    return true;
+  };
+  if (Array.isArray(priorityPath)) {
+    let s = sourceRoot;
+    let c = cloneRoot;
+    applyNode(s, c);
+    for (const index of priorityPath) {
+      s = s?.children?.[index];
+      c = c?.children?.[index];
+      if (!(s instanceof Element) || !(c instanceof Element)) break;
+      applyNode(s, c);
+    }
+  }
   const queue = [[sourceRoot, cloneRoot]];
-  for (let copied = 0; queue.length && copied < 300; copied += 1) {
+  for (let copied = 0; queue.length && copied < 1200; copied += 1) {
     const [source, clone] = queue.shift();
     if (!(source instanceof Element) || !(clone instanceof Element)) continue;
-    const styles = window.getComputedStyle(source);
-    for (let i = 0; i < styles.length; i += 1) {
-      const prop = styles[i];
-      clone.style.setProperty(prop, styles.getPropertyValue(prop), styles.getPropertyPriority(prop));
-    }
+    applyNode(source, clone);
     const cloneChildren = clone.children;
     [...source.children].forEach((child, i) => {
       if (cloneChildren[i] instanceof Element) queue.push([child, cloneChildren[i]]);

@@ -683,7 +683,7 @@ function drawDraggingHandle(clientX, clientY, container = state.overlayLayer) {
 
 function drawAdjustItemSpacingOverlays(target, container = state.overlayLayer) {
   if (!target || !state.adjustItemSpacingsExpanded || typeof measureContainerItemSpacings !== "function" || typeof getAdjustTargetElement !== "function") return;
-  const el = getAdjustTargetElement(target);
+  const el = typeof getAdjustReadElement === "function" ? getAdjustReadElement(target) : getAdjustTargetElement(target);
   if (!(el instanceof Element) || !el.isConnected) return;
   const info = measureContainerItemSpacings(el);
   if (!info.pairs.length) return;

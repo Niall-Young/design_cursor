@@ -10,7 +10,7 @@ function isolatePickerSurfaceEvents(surface) {
   if (!surface || surface.dataset.chatContextPickerSurfaceIsolated === "true") return;
   surface.dataset.chatContextPickerSurfaceIsolated = "true";
   const stopBubble = (event) => event.stopPropagation();
-  ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach((type) => surface.addEventListener(type, stopBubble));
+  ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin", "focusout"].forEach((type) => surface.addEventListener(type, stopBubble));
 }
 
 function findBulkSelectableInput(target) {
